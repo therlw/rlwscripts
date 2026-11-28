@@ -91,12 +91,14 @@ function SquishyCoordinator.Init(ctx)
         if Store.TryOpenSquishyGifts() then return end
 
         -- 4. Stay inside best Squishy farming area (BreakArea)
-        Store.TryTeleportBestArea()
+        if Store.TryTeleportBestArea() then return end
+        ctx.Runtime.Status.Event = "Squishy Trading mağazası hazır (beklemede)"
     end
 
     local STATUS_EXACT = {
         ["None"] = "Yok",
         ["Disabled"] = "Kapalı",
+        ["Squishy Trading mağazası hazır (beklemede)"] = "Squishy Trading mağazası hazır (beklemede)",
         ["Stocking Squishy Booth..."] = "Squishy Standı Stoklanıyor...",
         ["At Squishy BreakArea"] = "Squishy Farm Alanında",
         ["Auto Tap off"] = "Oto Tıklama kapalı",
@@ -161,11 +163,11 @@ function SquishyCoordinator.Init(ctx)
     local uiStatCache = {}
 
     local function safeStat(key, statEl, value)
-        local val = (type(value) == "string" or type(value) == "number") and value or 0
-        if uiStatCache[key] == val then return end
+        local num = tonumber(value) or 0
+        if uiStatCache[key] == num then return end
         if statEl and statEl.Set then
-            uiStatCache[key] = val
-            pcall(function() statEl:Set(val) end)
+            uiStatCache[key] = num
+            pcall(function() statEl:Set(num) end)
         end
     end
 
@@ -195,7 +197,7 @@ function SquishyCoordinator.Init(ctx)
         end
 
         safeStat("SquishyLevel", UI.SquishyStatLevel, curLevel)
-        safeStat("SquishyCoins", UI.SquishyStatCoins, Utils.formatCompact(Net.GetMysteryStoreCoins()))
+        safeStat("SquishyCoins", UI.SquishyStatCoins, math.floor(tonumber(Net.GetMysteryStoreCoins()) or 0))
         safeStat("SquishyBoxes", UI.SquishyStatBoxes, totalBoxes)
 
         local pairsToUpdate = {

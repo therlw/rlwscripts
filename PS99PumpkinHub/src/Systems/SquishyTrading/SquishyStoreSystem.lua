@@ -219,7 +219,9 @@ function SquishyStoreSystem.Init(ctx)
     function Store.TryStockBooth()
         local ST = States.SquishyTrading
         if not ST.AutoStockBooth or not Net.IsInMysteryStore() then return false end
-        if os.clock() - (Cooldowns.LastStockCheckAt or 0) < 0.45 then return false end
+        if os.clock() - (Cooldowns.LastStockCheckAt or 0) < 0.45 then
+            return os.clock() < (Store._stockingUntil or 0)
+        end
 
         local boothFull = Store.IsBoothFull()
         local hasBoxes = hasUnlockedStockableBoxes()
