@@ -59,15 +59,14 @@ function AutoFarmTab.Init(ctx)
     UI.createBoundDropdown(Tab, {
         name = "Tıklama Hedef Önceliği",
         flag = "FarmTapTargetMode",
-        options = { "Best / Turkey Priority", "Nearest Allowed", "Pumpkin Only" },
+        options = { "Best / Chest Priority", "Nearest Allowed" },
         labels = {
-            ["Best / Turkey Priority"] = "En İyi Hedef / Hindi Öncelikli",
+            ["Best / Chest Priority"] = "En İyi Hedef / Sandık Öncelikli",
             ["Nearest Allowed"] = "En Yakın Hedef",
-            ["Pumpkin Only"] = "Sadece Balkabağı",
         },
-        value = Farm.TapTargetMode,
+        value = (Farm.TapTargetMode == "Nearest Allowed") and "Nearest Allowed" or "Best / Chest Priority",
     }, function()
-        return Farm.TapTargetMode
+        return (Farm.TapTargetMode == "Nearest Allowed") and "Nearest Allowed" or "Best / Chest Priority"
     end, function(v)
         Farm.TapTargetMode = v
     end)

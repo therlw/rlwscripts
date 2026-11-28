@@ -94,48 +94,41 @@ function NetworkBridge.Init(ctx)
         PetUtil = safeReq(Util, "PetUtil"),
         FarmingTypes = safeReq(Types, "Farming"),
 
-        -- Pumpkin Tycoon specific modules
-        PT = safeReq(Client, "PumpkinTycoonCmds"),
-        PT_Types = safeReq(Types, "PumpkinTycoon"),
+        -- Squishy Trading (MysteryStore) specific modules
+        MSCmds = safeReq(Client, "MysteryStoreCmds"),
+        MS_Types = safeReq(Types, "MysteryStore"),
     }
 
-    local PTFolder = Client:FindFirstChild("PumpkinTycoonCmds")
-    if PTFolder then
-        M.Island = safeReq(PTFolder, "Island")
-        M.Buttons = safeReq(PTFolder, "Buttons")
-        M.Merchant = safeReq(PTFolder, "Merchant")
-        M.Stock = safeReq(PTFolder, "Stock")
-        M.AutoBreak = safeReq(PTFolder, "AutoBreak")
-        M.Lock = safeReq(PTFolder, "Lock")
-        M.Upgrades = safeReq(PTFolder, "Upgrades")
-        M.Cocoa = safeReq(PTFolder, "Cocoa")
-        M.Wild = safeReq(PTFolder, "Wild")
-        M.Hunt = safeReq(PTFolder, "Hunt")
-        M.Nets = safeReq(PTFolder, "Nets")
-        M.Store = safeReq(PTFolder, "Store")
-        M.Turkey = safeReq(PTFolder, "Turkey")
-        M.Rebirth = safeReq(PTFolder, "Rebirth")
-        M.Gift = safeReq(PTFolder, "Gift")
-        M.PumpkinFx = safeReq(PTFolder, "PumpkinFx")
+    local MSFolder = Client:FindFirstChild("MysteryStoreCmds")
+    if MSFolder then
+        M.Base = safeReq(MSFolder, "Base")
+        M.Levels = safeReq(MSFolder, "Levels")
+        M.Pad = safeReq(MSFolder, "Pad")
+        M.Booth = safeReq(MSFolder, "Booth")
+        M.Decor = safeReq(MSFolder, "Decor")
+        M.Upgrades = safeReq(MSFolder, "Upgrades")
+        M.Restock = safeReq(MSFolder, "Restock")
+        M.Gift = safeReq(MSFolder, "Gift")
+        M.BoxRail = safeReq(MSFolder, "BoxRail")
     end
 
-    local PTTypesFolder = Types:FindFirstChild("PumpkinTycoon")
-    if PTTypesFolder then
-        M.PT_Buttons = safeReq(PTTypesFolder, "Buttons")
-        M.PT_Upgrades = safeReq(PTTypesFolder, "Upgrades")
-        M.PT_Merchant = safeReq(PTTypesFolder, "Merchant")
-        M.PT_Wild = safeReq(PTTypesFolder, "Wild")
-        M.PT_Ladder = safeReq(PTTypesFolder, "Ladder")
-        M.PT_Chase = safeReq(PTTypesFolder, "Chase")
+    local MSTypesFolder = Types:FindFirstChild("MysteryStore")
+    if MSTypesFolder then
+        M.MS_Boxes = safeReq(MSTypesFolder, "Boxes")
+        M.MS_Buttons = safeReq(MSTypesFolder, "Buttons")
+        M.MS_Chase = safeReq(MSTypesFolder, "Chase")
+        M.MS_Decor = safeReq(MSTypesFolder, "Decor")
+        M.MS_Upgrades = safeReq(MSTypesFolder, "Upgrades")
     end
 
-    M.Util_Buttons = safeReq(Util, "PumpkinTycoonButtons")
-    M.Util_Upgrades = safeReq(Util, "PumpkinTycoonUpgrades")
-    M.Util_Cocoa = safeReq(Util, "PumpkinTycoonCocoa")
-    M.Util_Boosts = safeReq(Util, "PumpkinTycoonBoosts")
-    M.Util_Wild = safeReq(Util, "PumpkinTycoonWild")
-    M.Util_Gift = safeReq(Util, "PumpkinTycoonGift")
-    M.Util_Turkey = safeReq(Util, "PumpkinTycoonTurkey")
+    M.Util_Buttons = safeReq(Util, "MysteryStoreButtons")
+    M.Util_Upgrades = safeReq(Util, "MysteryStoreUpgrades")
+    M.Util_Boosts = safeReq(Util, "MysteryStoreBoosts")
+    M.Util_Merchant = safeReq(Util, "MysteryStoreMerchant")
+    M.Util_Decor = safeReq(Util, "MysteryStoreDecor")
+    M.Util_Combine = safeReq(Util, "MysteryStoreCombine")
+    M.Util_Gift = safeReq(Util, "MysteryStoreGift")
+    M.Util_Rarity = safeReq(Util, "MysteryStoreRarity")
 
     local Net = {
         Mod = M,
@@ -159,19 +152,20 @@ function NetworkBridge.Init(ctx)
         return fallback
     end
 
-    function Net.IsInPumpkinTycoon()
+    function Net.IsInMysteryStore()
         local inst = M.InstancingCmds and M.InstancingCmds.Get()
-        local id = (M.PT_Types and M.PT_Types.INSTANCE_ID) or "PumpkinTycoon"
+        local id = (M.MS_Types and M.MS_Types.INSTANCE_ID) or "MysteryStore"
         return inst ~= nil and inst.instanceID == id
     end
 
     function Net.GetPlot()
-        if not M.Island or not M.Island.Plot then return nil end
-        local ok, plot = pcall(M.Island.Plot)
-        if ok and plot and not (plot.IsDestroyed and plot:IsDestroyed()) then
-            return plot
+        if M.Base and M.Base.Plot then
+            local ok, plot = pcall(M.Base.Plot)
+            if ok and plot and not (plot.IsDestroyed and plot:IsDestroyed()) then
+                return plot
+            end
         end
-        return nil
+        return Net.GetClientPlot((M.MS_Types and M.MS_Types.PLOT_DIR) or "MysteryStore")
     end
 
     function Net.GetPlotModel()
@@ -181,30 +175,6 @@ function NetworkBridge.Init(ctx)
         return ok and model or nil
     end
 
-    function Net.GetPlotDecor()
-        local plot = Net.GetPlot()
-        if not plot or not M.Island or not M.Island.Decor then return nil end
-        local ok, decor = pcall(M.Island.Decor, plot)
-        return ok and decor or nil
-    end
-
-    function Net.IsPart2Enabled()
-        if M.PT and M.PT.Part2 then
-            local ok, res = pcall(M.PT.Part2)
-            if ok then return res == true end
-        end
-        return Net.GetFFlag("PumpkinTycoon_Part2", false) == true
-    end
-
-    function Net.OwnPlotPart2()
-        if M.PT and M.PT.OwnPlotPart2 then
-            local ok, res = pcall(M.PT.OwnPlotPart2)
-            if ok then return res == true end
-        end
-        local model = Net.GetPlotModel()
-        return model ~= nil and model:GetAttribute("Part2Built") == true
-    end
-
     function Net.PlotSave(varName)
         local plot = Net.GetPlot()
         if not plot or not plot.Save then return nil end
@@ -212,7 +182,7 @@ function NetworkBridge.Init(ctx)
         return ok and val or nil
     end
 
-    -- All Pumpkin Tycoon plot verbs MUST go via ClientPlot:Invoke -> Plots_Invoke
+    -- All MysteryStore (Squishy Trading) plot verbs MUST go via ClientPlot:Invoke -> Plots_Invoke
     function Net.PlotInvoke(verb, ...)
         local plot = Net.GetPlot()
         if not plot then
@@ -283,26 +253,12 @@ function NetworkBridge.Init(ctx)
         return ok
     end
 
-    function Net.GetPumpkinCoins()
+    function Net.GetMysteryStoreCoins()
         if M.CurrencyCmds and M.CurrencyCmds.Get then
-            local ok, v = pcall(M.CurrencyCmds.Get, (M.PT_Types and M.PT_Types.COIN) or "PumpkinTycoonCoins")
+            local ok, v = pcall(M.CurrencyCmds.Get, (M.MS_Types and M.MS_Types.COIN) or "MysteryStoreCoins")
             if ok and type(v) == "number" then return v end
         end
         return 0
-    end
-
-    function Net.GetPumpkinTokens()
-        if M.CurrencyCmds and M.CurrencyCmds.Get then
-            local ok, v = pcall(M.CurrencyCmds.Get, (M.PT_Types and M.PT_Types.TOKENS) or "PumpkinTokens")
-            if ok and type(v) == "number" then return v end
-        end
-        return 0
-    end
-
-    function Net.GetPumpkinRebirths()
-        local varKey = (M.PT_Types and M.PT_Types.VAR and M.PT_Types.VAR.Rebirths) or "Rebirths"
-        local val = Net.PlotSave(varKey)
-        return math.max(0, math.floor(tonumber(val) or 0))
     end
 
     function Net.GetMiscCount(itemId)
@@ -311,55 +267,6 @@ function NetworkBridge.Init(ctx)
             return M.MiscItem(itemId):CountExact()
         end)
         return (ok and type(c) == "number") and c or 0
-    end
-
-    function Net.GetBestNetName()
-        if Net.GetMiscCount("Ultra Pet Net") > 0 then
-            return "Ultra Pet Net"
-        end
-        if Net.GetMiscCount("Pet Net") > 0 then
-            return "Pet Net"
-        end
-        return nil
-    end
-
-    --- Picks the pet net matching conservation policy & pet rarity tier.
-    function Net.SelectNetForTier(tierName, mode)
-        local ultraCount = Net.GetMiscCount("Ultra Pet Net")
-        local normalCount = Net.GetMiscCount("Pet Net")
-        local tier = tostring(tierName or "")
-        local isTitanicPlus = (tier == "Titanic" or tier == "Gargantuan")
-        local isHugePlus = isTitanicPlus or (tier == "Huge")
-        local pref = tostring(mode or "Ultra Titanic/Garg")
-
-        if pref == "Pet Net Only" then
-            return (normalCount > 0) and "Pet Net" or nil
-        elseif pref == "Ultra Titanic/Garg" then
-            if isTitanicPlus then
-                if ultraCount > 0 then return "Ultra Pet Net" end
-                if normalCount > 0 then return "Pet Net" end
-                return nil
-            end
-            -- Huge or normal wild pets: strictly save Ultra Pet Nets for Titanic & Gargantuan
-            return (normalCount > 0) and "Pet Net" or nil
-        elseif pref == "Ultra For Huge+" or pref == "Ultra All Rares" then
-            if isHugePlus then
-                if ultraCount > 0 then return "Ultra Pet Net" end
-                if normalCount > 0 then return "Pet Net" end
-                return nil
-            end
-            return (normalCount > 0) and "Pet Net" or nil
-        end
-
-        -- "Best Available"
-        return Net.GetBestNetName()
-    end
-
-    function Net.GetTurkeyIslandFolder()
-        local things = workspace:FindFirstChild("__THINGS")
-        local instances = things and things:FindFirstChild("Instances")
-        local pt = instances and instances:FindFirstChild((M.PT_Types and M.PT_Types.INSTANCE_ID) or "PumpkinTycoon")
-        return pt and pt:FindFirstChild("PumpkinTycoonShared") or nil
     end
 
     function Net.GetSave()
@@ -393,19 +300,15 @@ function NetworkBridge.Init(ctx)
         return nil
     end
 
-    function Net.GetPumpkinBreakZoneParts()
+    function Net.GetMysteryStoreBreakZoneParts()
         local plotModel = Net.GetPlotModel()
         local parts = {}
-        local sections = plotModel and plotModel:FindFirstChild("Sections")
-        if sections then
-            for _, sec in ipairs(sections:GetChildren()) do
-                local bz = sec:FindFirstChild("BREAK_ZONES")
-                if bz then
-                    for _, part in ipairs(bz:GetChildren()) do
-                        if part:IsA("BasePart") then
-                            table.insert(parts, part)
-                        end
-                    end
+        local breakArea = plotModel and plotModel:FindFirstChild("BreakArea")
+        local bz = breakArea and breakArea:FindFirstChild("BREAK_ZONES")
+        if bz then
+            for _, d in ipairs(bz:GetDescendants()) do
+                if d:IsA("BasePart") then
+                    table.insert(parts, d)
                 end
             end
         end

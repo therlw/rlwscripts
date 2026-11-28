@@ -153,23 +153,23 @@ function ConfigTab.Init(ctx)
         ConfigManager:MarkDirty()
     end)
 
-    UI.bindHotkeyElement("Oto Buton Alımını Aç / Kapat", "ToggleAutoButtons", function()
-        local nxt = not (States.PumpkinTycoon.AutoBuyButtons == true)
-        States.PumpkinTycoon.AutoBuyButtons = nxt
+    UI.bindHotkeyElement("Squishy Alan Geçişi Aç / Kapat", "ToggleAutoBestArea", function()
+        local nxt = not (States.SquishyTrading.AutoTeleportBestArea == true)
+        States.SquishyTrading.AutoTeleportBestArea = nxt
         pcall(function()
-            if UI.AutoButtonsToggle and UI.AutoButtonsToggle.Set then
-                UI.AutoButtonsToggle:Set(nxt, true)
+            if UI.AutoTeleportBestAreaToggle and UI.AutoTeleportBestAreaToggle.Set then
+                UI.AutoTeleportBestAreaToggle:Set(nxt, true)
             end
         end)
         ConfigManager:MarkDirty()
     end)
 
-    UI.bindHotkeyElement("Nadir Spawn Yakalamayı Aç / Kapat", "ToggleAutoCatchRare", function()
-        local nxt = not (States.PumpkinTycoon.AutoCatchRareSpawns == true)
-        States.PumpkinTycoon.AutoCatchRareSpawns = nxt
+    UI.bindHotkeyElement("Squishy Booth Stok Aç / Kapat", "ToggleAutoStock", function()
+        local nxt = not (States.SquishyTrading.AutoStockBooth == true)
+        States.SquishyTrading.AutoStockBooth = nxt
         pcall(function()
-            if UI.AutoCatchRareToggle and UI.AutoCatchRareToggle.Set then
-                UI.AutoCatchRareToggle:Set(nxt, true)
+            if UI.AutoStockBoothToggle and UI.AutoStockBoothToggle.Set then
+                UI.AutoStockBoothToggle:Set(nxt, true)
             end
         end)
         ConfigManager:MarkDirty()

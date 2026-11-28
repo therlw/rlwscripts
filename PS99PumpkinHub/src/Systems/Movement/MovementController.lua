@@ -1,5 +1,5 @@
 -- src/Systems/Movement/MovementController.lua
--- Dual Movement Engine ("Teleport" & "Legit Walk") + Turkey Island Cannon Crossing
+-- Dual Movement Engine ("Teleport" & "Legit Walk") + Squishy Trading Machine Finder
 
 local MovementController = {}
 
@@ -16,15 +16,6 @@ function MovementController.Init(ctx)
 
     function Move.GetMode()
         return States.Movement.Mode or "Teleport"
-    end
-
-    function Move.IsOnTurkeyIsland()
-        local _, hrp = Utils.getCharacterParts()
-        if not hrp then return false end
-        local shared = Net.GetTurkeyIslandFolder()
-        if not shared then return false end
-        local pos = Utils.getInstancePos(shared)
-        return pos ~= nil and Utils.flatDist(hrp.Position, pos) < 420
     end
 
     function Move.TeleportTo(targetPos, yOffset)
@@ -410,113 +401,38 @@ function MovementController.Init(ctx)
         return Move.TeleportTo(targetPos, yOffset or 3.2)
     end
 
-    function Move.FindMachinePad(machineName)
-        local model = Net.GetPlotModel()
-        if model and Net.Mod.Util_Buttons and Net.Mod.Util_Buttons.MachinePad then
-            local ok, pad = pcall(Net.Mod.Util_Buttons.MachinePad, model, machineName)
-            if ok and pad then
-                return Utils.getInstancePos(pad)
+    function Move.FindClosestMachinePos(machineName)
+        local M = Net.Mod
+        if M.MachineCmds then
+            if M.MachineCmds.GetClosestMachine then
+                local ok, mach = pcall(M.MachineCmds.GetClosestMachine, machineName)
+                if ok and mach and mach.Model then
+                    local pos = Utils.getInstancePos(mach.Model)
+                    if pos then return pos end
+                end
             end
-        end
-        local decor = Net.GetPlotDecor()
-        local front = decor and decor:FindFirstChild("Front")
-        if front then
-            local look = front:FindFirstChild(machineName .. "_Look")
-            if look then
-                return Utils.getInstancePos(look)
+            if M.MachineCmds.GetModels then
+                local okM, models = pcall(M.MachineCmds.GetModels, machineName)
+                if okM and type(models) == "table" and #models > 0 then
+                    local _, hrp = Utils.getCharacterParts()
+                    local plotPos = Utils.getInstancePos(Net.GetPlotModel())
+                    local refPos = (hrp and hrp.Position) or plotPos
+                    local bestPos, bestDist = nil, math.huge
+                    for _, mdl in ipairs(models) do
+                        local p = Utils.getInstancePos(mdl)
+                        if p then
+                            local d = refPos and Utils.dist3D(refPos, p) or 0
+                            if d < bestDist then
+                                bestDist = d
+                                bestPos = p
+                            end
+                        end
+                    end
+                    if bestPos then return bestPos end
+                end
             end
         end
         return nil
-    end
-
-    function Move.CrossToTurkeyIsland()
-        if Move.IsOnTurkeyIsland() then
-            return true
-        end
-
-        local NET = Net.Mod.PT_Types and Net.Mod.PT_Types.NET
-        local shared = Net.GetTurkeyIslandFolder()
-        local arena = shared and shared:FindFirstChild("TurkeyArena")
-        local turkeySpawn = arena and arena:FindFirstChild("TurkeySpawn", true)
-        local targetArenaPos = Utils.getInstancePos(turkeySpawn or arena or shared)
-        if not targetArenaPos then return false end
-
-        local ownsCannon = Net.Mod.Turkey and Net.Mod.Turkey.OwnsCannon and Net.Mod.Turkey.OwnsCannon() == true
-        if not ownsCannon then
-            return false
-        end
-
-        if Move.GetMode() == "Legit Walk" then
-            local plotModel = Net.GetPlotModel()
-            local interact = plotModel and plotModel:FindFirstChild("Interactable")
-            local cannonPad = interact and interact:FindFirstChild("CannonPad")
-            if cannonPad and NET then
-                local padPos = Utils.getInstancePos(cannonPad)
-                if padPos then
-                    Move.WalkTo(padPos, 10)
-                    Net.PlotInvoke(NET.Cannon, "centre")
-                    task.wait(1.8)
-                    return Move.IsOnTurkeyIsland()
-                end
-            end
-            return false
-        end
-
-        if NET then
-            Net.PlotInvoke(NET.Cannon, "centre")
-            task.wait(0.6)
-            if Move.IsOnTurkeyIsland() then
-                return true
-            end
-        end
-        return Move.TeleportTo(targetArenaPos, 4)
-    end
-
-    function Move.ReturnToOwnIsland()
-        if not Move.IsOnTurkeyIsland() then
-            return true
-        end
-
-        local NET = Net.Mod.PT_Types and Net.Mod.PT_Types.NET
-        local plotModel = Net.GetPlotModel()
-        local interact = plotModel and plotModel:FindFirstChild("Interactable")
-        local landing = (interact and interact:FindFirstChild("CannonLanding")) or (plotModel and plotModel:FindFirstChild("SpawnPosition"))
-        local homePos = Utils.getInstancePos(landing or plotModel)
-
-        if Move.GetMode() == "Legit Walk" then
-            local shared = Net.GetTurkeyIslandFolder()
-            local homePad = nil
-            if shared then
-                for _, d in ipairs(shared:GetDescendants()) do
-                    if d.Name == "CannonPad" and d:IsA("BasePart") and d:GetAttribute("Target") == "home" then
-                        homePad = d
-                        break
-                    end
-                end
-            end
-            if homePad and NET then
-                local padPos = Utils.getInstancePos(homePad)
-                if padPos then
-                    Move.WalkTo(padPos, 10)
-                    Net.PlotInvoke(NET.Cannon, "home")
-                    task.wait(1.8)
-                    return not Move.IsOnTurkeyIsland()
-                end
-            end
-            return false
-        end
-
-        if NET then
-            Net.PlotInvoke(NET.Cannon, "home")
-            task.wait(0.6)
-            if not Move.IsOnTurkeyIsland() then
-                return true
-            end
-        end
-        if homePos then
-            return Move.TeleportTo(homePos, 4)
-        end
-        return false
     end
 
     ctx.Movement = Move

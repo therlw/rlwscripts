@@ -25,7 +25,7 @@ function ConfigManagerModule.Init(ctx)
     local STATE_SECTIONS = {
         "Movement",
         "Main",
-        "PumpkinTycoon",
+        "SquishyTrading",
         "Farm",
         "Egg",
         "Automatic",
@@ -138,7 +138,7 @@ function ConfigManagerModule.Init(ctx)
 
         if ctx.Optimizer then
             if ctx.Optimizer.SetEnabled then
-                pcall(ctx.Optimizer.SetEnabled, States.PumpkinTycoon.OptimizePumpkinTycoon == true)
+                pcall(ctx.Optimizer.SetEnabled, States.SquishyTrading.OptimizeSquishyTrading == true)
             end
             if ctx.Optimizer.ApplyAll then
                 pcall(ctx.Optimizer.ApplyAll)

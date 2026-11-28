@@ -12,7 +12,7 @@ function Lifecycle.Init(ctx)
     genv._RLW_PS99_ScriptGen = SCRIPT_GENERATION
     ctx.Generation = SCRIPT_GENERATION
     ctx.Runtime.Generation = SCRIPT_GENERATION
-    print(string.format("[PS99PumpkinHub] Starting Generation %d", SCRIPT_GENERATION))
+    print(string.format("[PS99Hub] Starting Generation %d", SCRIPT_GENERATION))
 
     -- Run cleanup from any previous generation cleanly before registering new resources
     if genv._RLW_PS99_Cleanup then

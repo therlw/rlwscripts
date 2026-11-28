@@ -203,7 +203,7 @@ function WebhookSystem.Init(ctx)
                 title = string.format("🎉 You have obtained a new %s pet!", tierLabel),
                 description = table.concat(descLines, "\n"),
                 color = color,
-                footer = { text = "RLW Pet Tracker • PS99 Pumpkin Hub" },
+                footer = { text = "RLW Pet Tracker • PS99 Hub" },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }
             if thumbUrl then
@@ -247,7 +247,7 @@ function WebhookSystem.Init(ctx)
             title = "🎉 RLW Pet Tracker — Webhook Connected!",
             description = table.concat(descLines, "\n"),
             color = 0xFFAA00,
-            footer = { text = "RLW Pet Tracker • PS99 Pumpkin Hub" },
+            footer = { text = "RLW Pet Tracker • PS99 Hub" },
             timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
         }
         if testThumb then
@@ -285,7 +285,7 @@ function WebhookSystem.Init(ctx)
         local M = Net.Mod
         snapshotExistingPets()
 
-        -- 1. Primary tracker: Inventory container Added (catches Eggs, Custom Eggs, Pet Nets, Turkey drops, Flannel Gifts, etc.)
+        -- 1. Primary tracker: Inventory container Added (catches Eggs, Custom Eggs, Mystery Boxes, Decor, Squishy Gifts, etc.)
         if M.InventoryCmds and M.InventoryCmds.State then
             local inv = M.InventoryCmds.State()
             local container = inv and inv.container

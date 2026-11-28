@@ -145,9 +145,9 @@ function AutomaticSystem.Init(ctx)
         local container = M.InventoryCmds.Container()
         if not container then return end
 
-        local completionId = (M.PT_Buttons and M.PT_Buttons.COMPLETION_GIFT) or "Flannel Gift"
+        local squishyGiftId = "Squishy Gift"
         for _, item in pairs(container:All() or {}) do
-            if item.IsA and item:IsA("Lootbox") and item:GetId() ~= completionId then
+            if item.IsA and item:IsA("Lootbox") and item:GetId() ~= squishyGiftId then
                 local id = tostring(item:GetId())
                 local isGift = GIFT_IDS[id] or id:find("Gift", 1, true) ~= nil or id:find("Present", 1, true) ~= nil
                 local wanted = (isGift and States.Automatic.AutoOpenGifts) or ((not isGift) and States.Automatic.AutoOpenLootboxes)

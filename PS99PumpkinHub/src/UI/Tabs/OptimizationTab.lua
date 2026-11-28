@@ -7,7 +7,7 @@ function OptimizationTab.Init(ctx)
     local Window = ctx.Window
     local UI = ctx.UI
     local Opt = ctx.States.Optimization
-    local PT = ctx.States.PumpkinTycoon
+    local ST = ctx.States.SquishyTrading
 
     local Tab = Window:CreateTab({
         name = "Optimizasyon",
@@ -17,24 +17,24 @@ function OptimizationTab.Init(ctx)
 
     Tab:CreateSection({ name = "Performans & Bellek Tasarrufu" })
 
-    UI.OptOptimizePTToggle = UI.createBoundToggle(Tab, {
-        name = "Pumpkin Tycoon Alanını Optimize Et",
-        flag = "OptOptimizePT",
-        value = Opt.OptimizePumpkinTycoon or PT.OptimizePumpkinTycoon,
-        description = "Etkinlikteki ağaç, süs, diğer oyuncuların adaları ve fazla efektleri temizler",
+    UI.OptOptimizeSTToggle = UI.createBoundToggle(Tab, {
+        name = "Squishy Trading Alanını Optimize Et",
+        flag = "OptOptimizeST",
+        value = Opt.OptimizeSquishyTrading or ST.OptimizeSquishyTrading,
+        description = "Etkinlikteki lambalar, su katmanları, diğer oyuncuların standları ve fazla efektleri temizler",
     }, function()
-        return Opt.OptimizePumpkinTycoon or PT.OptimizePumpkinTycoon
+        return Opt.OptimizeSquishyTrading or ST.OptimizeSquishyTrading
     end, function(v)
         local enabled = (v == true)
-        Opt.OptimizePumpkinTycoon = enabled
-        PT.OptimizePumpkinTycoon = enabled
+        Opt.OptimizeSquishyTrading = enabled
+        ST.OptimizeSquishyTrading = enabled
     end, function(v)
         if ctx.Optimizer and ctx.Optimizer.SetEnabled then
             ctx.Optimizer.SetEnabled(v == true)
         end
-        if UI.OptimizePTToggle and UI.OptimizePTToggle.Set then
+        if UI.OptimizeSTToggle and UI.OptimizeSTToggle.Set then
             pcall(function()
-                UI.OptimizePTToggle:Set(v == true, true)
+                UI.OptimizeSTToggle:Set(v == true, true)
             end)
         end
     end)

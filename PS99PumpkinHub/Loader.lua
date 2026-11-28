@@ -336,7 +336,7 @@ Loader.Diagnostics.FinishedAt = os.clock()
 Loader.Diagnostics.TotalDurationMs = math.floor((Loader.Diagnostics.FinishedAt - Loader.Diagnostics.StartedAt) * 1000 * 100) / 100
 
 genv._RLW_PS99Loader = Loader
-print(string.format("[PS99PumpkinHub] Booted %s (%s) — %d modules (%d fetched, %d cached, %.1f KB) in %.1f ms",
+print(string.format("[PS99Hub] Booted %s (%s) — %d modules (%d fetched, %d cached, %.1f KB) in %.1f ms",
     tostring(manifest.Name),
     tostring(manifest.Version),
     #compiledFactories,

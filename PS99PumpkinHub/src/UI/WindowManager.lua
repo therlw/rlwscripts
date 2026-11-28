@@ -29,7 +29,7 @@ function WindowManager.Init(ctx)
         local pg = lp and lp:FindFirstChild("PlayerGui")
         if pg then
             for _, child in ipairs(pg:GetChildren()) do
-                if child:IsA("ScreenGui") and (child:FindFirstChild("PS99 | Pumpkin Tycoon Hub") or (string.find(child.Name, "-") and #child.Name > 30)) then
+                if child:IsA("ScreenGui") and (child:FindFirstChild("PS99 | Squishy Trading Hub") or child:FindFirstChild("PS99 | Pumpkin Tycoon Hub") or (string.find(child.Name, "-") and #child.Name > 30)) then
                     child:Destroy()
                 end
             end
@@ -77,7 +77,7 @@ function WindowManager.Init(ctx)
     end
 
     local Window = Rayfield:CreateWindow({
-        name = "PS99 | Pumpkin Tycoon Hub",
+        name = "PS99 | Squishy Trading Hub",
         subtitle = "RLW · Türkçe Arayüz",
         sidebarLayout = true,
         configuration = {

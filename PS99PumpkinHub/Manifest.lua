@@ -2,8 +2,8 @@
 -- Ordered Module Registry for PS99Hub GitHub RAW Modular Loader
 
 return {
-    Name = "PS99PumpkinHub",
-    Version = "PS99-Complete-v2.0",
+    Name = "PS99Hub",
+    Version = "PS99-Squishy-v3.0",
     DefaultBranch = "main",
 
     Modules = {
@@ -16,10 +16,8 @@ return {
 
         { id = "Systems.Movement.MovementController", path = "src/Systems/Movement/MovementController.lua", phase = "systems", required = true },
         { id = "Systems.Optimization.PumpkinOptimizer", path = "src/Systems/Optimization/PumpkinOptimizer.lua", phase = "systems", required = true },
-        { id = "Systems.PumpkinTycoon.TycoonProgression", path = "src/Systems/PumpkinTycoon/TycoonProgression.lua", phase = "systems", required = true },
-        { id = "Systems.PumpkinTycoon.PumpkinEconomy", path = "src/Systems/PumpkinTycoon/PumpkinEconomy.lua", phase = "systems", required = true },
-        { id = "Systems.PumpkinTycoon.WildAndTurkey", path = "src/Systems/PumpkinTycoon/WildAndTurkey.lua", phase = "systems", required = true },
-        { id = "Systems.PumpkinTycoon.EventCoordinator", path = "src/Systems/PumpkinTycoon/EventCoordinator.lua", phase = "systems", required = true },
+        { id = "Systems.SquishyTrading.SquishyStoreSystem", path = "src/Systems/SquishyTrading/SquishyStoreSystem.lua", phase = "systems", required = true },
+        { id = "Systems.SquishyTrading.SquishyCoordinator", path = "src/Systems/SquishyTrading/SquishyCoordinator.lua", phase = "systems", required = true },
 
         { id = "Systems.Farm.AutoTapEngine", path = "src/Systems/Farm/AutoTapEngine.lua", phase = "systems", required = true },
         { id = "Systems.Farm.AutoFarmSystem", path = "src/Systems/Farm/AutoFarmSystem.lua", phase = "systems", required = true },
@@ -32,7 +30,7 @@ return {
         { id = "Systems.Social.WebhookSystem", path = "src/Systems/Social/WebhookSystem.lua", phase = "systems", required = true },
 
         { id = "UI.WindowManager", path = "src/UI/WindowManager.lua", phase = "ui", required = true },
-        { id = "UI.Tabs.PumpkinTycoonTab", path = "src/UI/Tabs/PumpkinTycoonTab.lua", phase = "ui", required = true },
+        { id = "UI.Tabs.SquishyTradingTab", path = "src/UI/Tabs/SquishyTradingTab.lua", phase = "ui", required = true },
         { id = "UI.Tabs.MainTab", path = "src/UI/Tabs/MainTab.lua", phase = "ui", required = true },
         { id = "UI.Tabs.AutoFarmTab", path = "src/UI/Tabs/AutoFarmTab.lua", phase = "ui", required = true },
         { id = "UI.Tabs.EggTab", path = "src/UI/Tabs/EggTab.lua", phase = "ui", required = true },

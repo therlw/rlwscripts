@@ -19,31 +19,18 @@ function Context.New(opts)
     local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
     local CONFIG = {
-        -- Rate-limit & server-safe timing floors (audited against PS99 FFlags)
-        ButtonCooldown = 0.38,          -- Buttons.lua uses 0.35s
-        RebirthCooldown = 5.4,          -- PumpkinTycoon_RebirthCooldown = 5s
-        MerchantPurchaseCooldown = 0.35,-- MerchantPurchaseMinInterval = 0.15s / UI 0.3s
-        CocoaPurchaseCooldown = 0.65,
+        -- Rate-limit & server-safe timing floors
+        LevelBuyCooldown = 0.65,
+        BoxLockCooldown = 0.45,
+        CombineCooldown = 0.75,
+        DecorBuyCooldown = 0.45,
+        DecorPlaceCooldown = 0.55,
         UpgradeCooldown = 0.45,
-        ThrowCooldown = 3.15,           -- PumpkinTycoon_ThrowSeconds = 3s
-        AutoHuntSyncGap = 2.25,         -- Hunt.SEND_GAP = 2.1s
         GiftOpenCooldown = 1.0,
         BoostCheckInterval = 2.5,
-        EggHatchCooldown = 0.28,
-        AutoBreakLoopInterval = 0.85,
-        TurkeyScanInterval = 0.6,
         MainWorkerInterval = 0.35,
 
-        -- Server reach defaults (live FFlags read at runtime when available)
-        DefaultMerchantRange = 20,      -- PumpkinTycoon_MerchantRange
-        DefaultCocoaRange = 20,         -- PumpkinTycoon_CocoaRange
-        DefaultThrowReach = 150,        -- PumpkinTycoon_ThrowReach
-        DefaultTurkeyReach = 150,       -- PumpkinTycoon_TurkeyReach
-        DefaultAutoTapReach = 60,       -- PumpkinTycoon_AutoTapReach
         DefaultMaxClickDist = 150,      -- Auto Tapper AutoTapMaxDistance
-
-        -- Intelligent Coin Saving parameters
-        CoinReserveRatio = 1.0,         -- Reserve 100% of next progression button price
 
         Notifications = {
             Enabled = true,
@@ -64,8 +51,8 @@ function Context.New(opts)
         Hotkeys = {
             ToggleUI = "RightShift",
             ToggleAutoTap = "None",
-            ToggleAutoButtons = "None",
-            ToggleAutoCatchRare = "None",
+            ToggleAutoBestArea = "None",
+            ToggleAutoStock = "None",
         },
     }
 
@@ -86,83 +73,37 @@ function Context.New(opts)
             AutoCrystalKeyCastle = false,
         },
 
-        PumpkinTycoon = {
-            -- Auto Enter Event World
+        SquishyTrading = {
             AutoEnterEventWorld = false,
+            OptimizeSquishyTrading = false,
 
-            -- Performance / Lag optimization
-            OptimizePumpkinTycoon = false,
+            AutoTeleportBestArea = false,
+            AutoBuyNextArea = false,
+            AutoStockBooth = false,
 
-            -- Core Tycoon Progression & Rebirth
-            AutoBuyButtons = false,
-            ButtonPriorityMode = "Zone/Egg First", -- "Zone/Egg First" or "Cheapest First"
-            AutoClaimIslandReward = true,
-            AutoRebirth = false,
-            FastRebirth = false,
-            MaxRebirths = "0", -- "0" = Unlimited, or target rebirth count ("1".."20")
+            AutoUnlockSelectedBoxes = false,
+            SelectedUnlockBoxes = { "Rare Box", "Epic Box", "Legendary Box", "Mythical Box" },
 
-            -- Eggs & Zones (Zones 1..8 incl. Part 2 Pine Woods / Maple Creek / Golden Ridge)
-            AutoTeleportBestEgg = false,
-            AutoBuyNearestEgg = false,
-            SmartCoinSaving = true,
-            CoinSavingLookaheadButtons = 2,
-            EggHatchAmount = "Max", -- "Max" or "1", "3", "10", "50"
+            AutoCombineSelectedBoxes = false,
+            SelectedCombineBoxes = { "Basic Box", "Rare Box", "Epic Box", "Legendary Box" },
 
-            -- Pumpkins Keep / Break
-            AutoKeepPumpkins = false,
-            KeepRarityRule = "Epic",
-            AutoBreakPumpkins = false,
+            AutoBuySelectedDecor = false,
+            SelectedDecorTiers = { "Basic", "Rare", "Epic", "Legendary", "Mythical" },
+            AutoPlaceBestDecor = false,
 
-            -- Merchant & Planting Pumpkins
-            AutoBuyMerchantPumpkins = false,
-            AutoBuyMerchantMode = "Game Auto Merchant",
-            SelectedMerchantBands = { "LegendaryPlus", "MythicalPlus", "ExoticPlus" },
-            AutoPlantMerchantPumpkins = false,
+            AutoBuySelectedUpgrades = false,
+            SelectedUpgrades = { "BoothSlots", "PadSpeed", "BoxDrops", "CoinYield", "CustomerFlow" },
 
-            -- Upgrades & Cocoa & Boosts & Gifts
-            AutoBuyUpgrades = false,
-            SelectedUpgrades = {
-                "SpawnLuck",
-                "PumpkinCoins",
-                "PumpkinDamage",
-                "RespawnSpeed",
-                "StockSlots",
-                "ChaseOdds",
-                "EggLuck",
-                "MerchantLuck",
-            },
-            AutoBuyCocoaBoosts = false,
-            SelectedCocoaBoosts = { "Coins", "Damage", "IslandLuck" },
-            AutoUsePumpkinBoosts = false,
-            SelectedPumpkinBoosts = { "Coins", "Damage", "IslandLuck" },
-            AutoOpenFlannelGifts = false,
+            AutoUseSelectedBoosts = false,
+            SelectedBoosts = { "CustomerRarity", "BoxDrops" },
+
+            AutoOpenGifts = false,
             GiftOpenBatch = 8,
-
-            -- Wild Pets, Pet Nets, Turkey Boss & Rare Sightings
-            AutoHuntWildPets = false,
-            HuntMinTier = "Rare",
-            HuntVariantsOnly = false,
-            HuntUltraOnHuges = false,
-
-            AutoCatchWildPets = false,
-            CatchWildMinTier = "Epic",
-            CatchWildVariantsOnly = false,
-            CatchWildNetPreference = "Ultra Titanic/Garg",
-
-            AutoBuyPetNets = false,
-            BuyPetNetsMode = "Game Auto Nets + Shop",
-            SelectedNetOffers = { "Pet Net", "Ultra Pet Net" },
-
-            AutoFightTurkey = false,
-            ReturnHomeAfterTurkey = true,
-            AutoCatchRareSpawns = false,
-            CatchRareTiers = { "Huge", "Titanic", "Gargantuan" },
-            RareSpawnNetMode = "Ultra Titanic/Garg",
         },
 
         Farm = {
             AutoTap = false,
-            TapTargetMode = "Best / Turkey Priority",
+            TapTargetMode = "Best / Chest Priority",
             TapRateScale = 1.0,
             InfinitePetSpeed = false,
             PetSpeedMult = 25,
@@ -255,7 +196,7 @@ function Context.New(opts)
         },
 
         Optimization = {
-            OptimizePumpkinTycoon = false,
+            OptimizeSquishyTrading = false,
             DisableBreakablesModel = false,
             DisablePetsRendering = false,
             DisableConfettiRendering = false,
@@ -274,7 +215,7 @@ function Context.New(opts)
     local Runtime = {
         Generation = 0,
         Status = {
-            Event = "Balkabağı adasına girilmesi bekleniyor...",
+            Event = "Squishy Trading mağazasına girilmesi bekleniyor...",
             Movement = "Beklemede",
             Farm = "Oto Tıklama beklemede",
             Main = "Genel özellikler beklemede",
@@ -286,41 +227,29 @@ function Context.New(opts)
             Webhook = "Webhook dinleyicisi aktif",
         },
         Cooldowns = {
-            LastButtonAt = 0,
-            LastRebirthAt = 0,
-            LastMerchantBuyAt = 0,
-            LastCocoaBuyAt = 0,
+            LastLevelBuyAt = 0,
+            LastAreaBuyAt = 0,
+            LastLockCheckAt = 0,
+            LastStockCheckAt = 0,
+            LastCombineAt = 0,
+            LastDecorBuyAt = 0,
+            LastDecorPlaceAt = 0,
             LastUpgradeAt = 0,
-            LastThrowAt = 0,
-            LastHuntSyncAt = 0,
             LastGiftOpenAt = 0,
             LastBoostCheckAt = 0,
-            LastEggHatchAt = 0,
-            LastStoreBuyAt = 0,
             LastTeleportBestAt = 0,
             LastEventEnterAt = 0,
         },
         Telemetry = {
-            ButtonsBought = 0,
-            Rebirths = 0,
-            EggsHatched = 0,
+            LevelsBought = 0,
+            BoxesUnlocked = 0,
+            BoxesCombined = 0,
+            DecorBought = 0,
             GiftsOpened = 0,
-            WildCaught = 0,
-            RareAttempts = 0,
-            NetsThrown = 0,
-            HugeNetsThrown = 0,
-            HugeCaught = 0,
-            HugeEscaped = 0,
-            TitanicGargNetsThrown = 0,
-            TitanicGargCaught = 0,
-            TitanicGargEscaped = 0,
-            TurkeyHits = 0,
-            CoinSaveReason = "Yok",
             WebhooksSent = 0,
             PetsMailed = 0,
             FishCaught = 0,
         },
-        ActiveButtonIds = {},
         RayfieldUnload = nil,
     }
 

@@ -107,7 +107,7 @@ function AutoFarmSystem.Init(ctx)
             local now = os.clock()
             if (now - FarmSys._cachedBzAt) >= 2.0 or #FarmSys._cachedBzParts == 0 then
                 FarmSys._cachedBzAt = now
-                FarmSys._cachedBzParts = Net.GetPumpkinBreakZoneParts and Net.GetPumpkinBreakZoneParts() or {}
+                FarmSys._cachedBzParts = Net.GetMysteryStoreBreakZoneParts and Net.GetMysteryStoreBreakZoneParts() or {}
             end
             local parts = FarmSys._cachedBzParts
             local nearest, nearestDist = nil, math.huge
@@ -236,15 +236,6 @@ function AutoFarmSystem.Init(ctx)
             return
         end
 
-        -- Yield control cleanly when actively fighting Turkey Boss on Turkey Island
-        if Net.IsInPumpkinTycoon and Net.IsInPumpkinTycoon() and Move and Move.IsOnTurkeyIsland and Move.IsOnTurkeyIsland() then
-            if FarmSys._wasFastFarmActive then
-                FarmSys._wasFastFarmActive = false
-                releaseFastFarmHold(false)
-            end
-            return
-        end
-
         local now = os.clock()
         if now - FarmSys._lastFastFarmAt < 0.12 then return end
         if not FarmSys._fastFarmDirty and (now - FarmSys._lastFastWatchdogAt) < 0.30 then return end
@@ -329,9 +320,6 @@ function AutoFarmSystem.Init(ctx)
         if totalPets == 0 then return end
 
         local ownsVip = ownsVIPGamepass()
-        local keepBelow = (inInst and States.PumpkinTycoon.AutoKeepPumpkins and M.AutoBreak and M.AutoBreak.Below and M.AutoBreak.Below()) or 0
-        local lpName = LocalPlayer.Name
-
         local candidates = {}
         local candidateByUid = {}
         local candidateByModel = {}
@@ -346,33 +334,18 @@ function AutoFarmSystem.Init(ctx)
                 end
                 if ok and type(pool) == "table" then
                     for mapKey, brk in pairs(pool) do
-                        -- Fast Lua pre-filter: skip foreign breakables, dead targets & Turkey before Instance calls
+                        -- Fast Lua pre-filter: skip foreign breakables & dead targets before Instance calls
                         if type(brk) == "table" then
                             local rawHp = tonumber(rawget(brk, "health")) or 1
                             if rawHp <= 0 or rawget(brk, "disableDamage") == true then
                                 continue
                             end
-                            local rawCA = rawget(brk, "clientAttributes")
-                            if inInst and type(rawCA) == "table" and rawCA.PumpkinTurkey == true then
-                                continue
-                            end
                             local rawAreaId = rawget(brk, "areaID")
-                            local isPedRaw = inInst and type(rawCA) == "table" and type(rawCA.PumpkinPedestal) == "number"
-                            if inInst and not isPedRaw then
+                            if inInst then
                                 if curBreakZoneId and rawAreaId and rawAreaId ~= curBreakZoneId then
                                     continue
                                 end
                                 if plotSuffix and type(rawAreaId) == "string" and rawAreaId:match("_%d+$") and rawAreaId:sub(-#plotSuffix) ~= plotSuffix then
-                                    continue
-                                end
-                            elseif isPedRaw then
-                                local rawMod = rawget(brk, "modifier")
-                                local rawModOwner = type(rawMod) == "table" and rawMod.Owner or nil
-                                if rawModOwner ~= nil and rawModOwner ~= lpName then
-                                    continue
-                                end
-                                local rawPlot = type(rawCA) == "table" and rawCA.Plot or nil
-                                if plotNum and type(rawPlot) == "number" and rawPlot ~= plotNum then
                                     continue
                                 end
                             end
@@ -390,9 +363,8 @@ function AutoFarmSystem.Init(ctx)
                             local vipBlocked = (not ownsVip) and ((dir and dir.VIPBreakable == true) or model:GetAttribute("VIPBreakable") == true)
                             local modOwner = (type(brk) == "table" and type(brk.modifier) == "table" and brk.modifier.Owner) or nil
                             local ownerBlocked = (modOwner ~= nil and modOwner ~= LocalPlayer.Name)
-                            local turkeyBlocked = inInst and type(ca) == "table" and ca.PumpkinTurkey == true
 
-                            -- Scope breakables to active section/zone and own island
+                            -- Scope breakables to active section/zone
                             local bAreaId = (type(brk) == "table" and brk.areaID) or nil
                             local petsAnywhere = model:GetAttribute("PetsAnywhere") == true
                             local inActiveArea = true
@@ -402,41 +374,10 @@ function AutoFarmSystem.Init(ctx)
                                     inActiveArea = (bAreaId == curBreakZoneId)
                                 elseif activeZonePart and checkPos then
                                     inActiveArea = isPointNearZonePart(activeZonePart, checkPos, 10)
-                                elseif inInst and plotCF and plotSize and checkPos and M.PT_Types and M.PT_Types.OnIsland then
-                                    local okOn, resOn = pcall(M.PT_Types.OnIsland, plotCF, plotSize, checkPos)
-                                    if okOn then inActiveArea = resOn == true end
                                 end
                             end
 
-                            -- Skip kept/locked pedestal pumpkins inside PumpkinTycoon; include unkept pedestals anywhere on own island when AutoBreakPumpkins is ON
-                            local keptPumpkin = false
-                            local isUnkeptPedestal = false
-                            if inInst and type(ca) == "table" and type(ca.PumpkinPedestal) == "number" then
-                                local pedLocked = M.AutoBreak and M.AutoBreak.Locked and M.AutoBreak.Locked(ca.PumpkinPedestal)
-                                local keptByRule = keepBelow > 0 and type(ca.PumpkinRung) == "number" and ca.PumpkinRung >= keepBelow
-                                if pedLocked or keptByRule or not States.PumpkinTycoon.AutoBreakPumpkins then
-                                    keptPumpkin = true
-                                else
-                                    local ownedByMe = (model:GetAttribute("OwnerUsername") == LocalPlayer.Name)
-                                        or (modOwner ~= nil and modOwner == LocalPlayer.Name)
-                                    local onMyIsland = false
-                                    if plotCF and plotSize and checkPos and M.PT_Types and M.PT_Types.OnIsland then
-                                        local okOn, resOn = pcall(M.PT_Types.OnIsland, plotCF, plotSize, checkPos)
-                                        if okOn and resOn == true then
-                                            onMyIsland = true
-                                        end
-                                    end
-                                    if onMyIsland or ownedByMe then
-                                        isUnkeptPedestal = true
-                                    else
-                                        keptPumpkin = true
-                                    end
-                                end
-                            end
-
-                            local areaMatch = inActiveArea or isUnkeptPedestal
-                            local manualBlocked = manual and not isUnkeptPedestal
-                            if parentOk and areaMatch and not manualBlocked and not vipBlocked and not ownerBlocked and not keptPumpkin and not turkeyBlocked then
+                            if parentOk and inActiveArea and not manual and not vipBlocked and not ownerBlocked then
                                 local maxHp = math.max(hp, (type(brk) == "table" and tonumber(brk.maxHealth)) or hp)
                                 local avgRatio = getAvgDamageRatio(bAreaId or bParentId or parentId, cls)
                                 local estSingleDmg = math.max(1, maxHp * avgRatio)
@@ -507,7 +448,7 @@ function AutoFarmSystem.Init(ctx)
             end
         end
 
-        -- Preempt non-pedestal busy pets if unkept pedestal pumpkins still lack pets so they break immediately
+        -- Preempt excess busy pets if priority breakables still lack pets so they break immediately
         local totalPedDeficit = 0
         for _, c in ipairs(candidates) do
             if c.isPedestal then
@@ -541,7 +482,7 @@ function AutoFarmSystem.Init(ctx)
             end
         end
 
-        -- Cluster freed pets: Tier-0 on unkept pedestal pumpkins, then saturate Zone 1-shot kills before spilling extras
+        -- Cluster freed pets: saturate Zone 1-shot kills before spilling extras
         if #freePets > 0 then
             for _, pet in ipairs(freePets) do
                 local picked = nil

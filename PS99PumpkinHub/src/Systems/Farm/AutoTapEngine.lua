@@ -61,34 +61,14 @@ function AutoTapEngine.Init(ctx)
             return false, math.huge
         end
 
-        -- Respect TapTargetPolicy ManualDamage check unless AutoTapOverManual is explicitly set
         if model:GetAttribute("ManualDamage") == true and model:GetAttribute("AutoTapOverManual") ~= true then
-            return false, math.huge
-        end
-
-        local isTurkey = (type(ca) == "table" and ca.PumpkinTurkey == true)
-        local isPumpkin = (type(ca) == "table" and type(ca.PumpkinPedestal) == "number")
-        local mode = States.Farm.TapTargetMode
-
-        if mode == "Pumpkin Only" and not isPumpkin and not isTurkey then
             return false, math.huge
         end
 
         if not pos then return false, math.huge end
 
-        local flat = Utils.flatDist(hrpPos, pos)
         local dist = (hrpPos - pos).Magnitude
-        local limit = maxDist
-
-        if isTurkey then
-            limit = math.min(maxDist, Net.GetNumberFFlag("PumpkinTycoon_TurkeyReach", 150))
-            return flat <= limit, flat
-        elseif isPumpkin then
-            limit = Net.GetNumberFFlag("PumpkinTycoon_AutoTapReach", 60)
-            return flat <= limit, flat
-        end
-
-        return dist <= limit, dist
+        return dist <= maxDist, dist
     end
 
     local function selectBestTarget()
@@ -109,9 +89,8 @@ function AutoTapEngine.Init(ctx)
 
         local myPlot = inInst and Net.GetPlotModel and Net.GetPlotModel() or nil
         local plotSuffix = myPlot and ("_" .. myPlot.Name) or nil
-        local plotNum = myPlot and tonumber(myPlot.Name) or nil
         local curBreakZoneId = (inInst and M.MapCmds and M.MapCmds.GetCurrentBreakZone and M.MapCmds.GetCurrentBreakZone()) or nil
-        local turkeyPriorityMode = (States.Farm.TapTargetMode == "Best / Turkey Priority")
+        local chestPriorityMode = (States.Farm.TapTargetMode ~= "Nearest Allowed")
 
         local pool = {}
         if inInst then
@@ -133,36 +112,19 @@ function AutoTapEngine.Init(ctx)
             end
         end
 
-        local priorityTurkey = nil
         local priorityChest = nil
         local nearestUid = nil
         local nearestDist = math.huge
 
         for uid, brk in pairs(pool) do
-            -- Fast raw pre-filter: skip foreign players' breakables in O(1) without Instance calls
             if type(brk) == "table" then
                 if rawget(brk, "disableDamage") == true then continue end
-                local rawCA = rawget(brk, "clientAttributes")
-                local isTurkeyRaw = (type(rawCA) == "table" and rawCA.PumpkinTurkey == true)
                 local rawArea = rawget(brk, "areaID")
-                if inInst and not isTurkeyRaw then
-                    local isPedRaw = (type(rawCA) == "table" and type(rawCA.PumpkinPedestal) == "number")
-                    if not isPedRaw then
-                        if curBreakZoneId and rawArea and rawArea ~= curBreakZoneId then
-                            continue
-                        elseif plotSuffix and type(rawArea) == "string" and rawArea:match("_%d+$") and rawArea:sub(-#plotSuffix) ~= plotSuffix then
-                            continue
-                        end
-                    else
-                        local rawMod = rawget(brk, "modifier")
-                        local rawModOwner = type(rawMod) == "table" and rawMod.Owner or nil
-                        if rawModOwner ~= nil and rawModOwner ~= LocalPlayer.Name then
-                            continue
-                        end
-                        local rawPlot = type(rawCA) == "table" and rawCA.Plot or nil
-                        if plotNum and type(rawPlot) == "number" and rawPlot ~= plotNum then
-                            continue
-                        end
+                if inInst then
+                    if curBreakZoneId and rawArea and rawArea ~= curBreakZoneId then
+                        continue
+                    elseif plotSuffix and type(rawArea) == "string" and rawArea:match("_%d+$") and rawArea:sub(-#plotSuffix) ~= plotSuffix then
+                        continue
                     end
                 end
             end
@@ -170,12 +132,8 @@ function AutoTapEngine.Init(ctx)
             local model, ca, dir, pos, disabled = Utils.unpackBreakable(brk)
             local okAllowed, dist = isBreakableTapAllowed(model, ca, dir, pos, disabled, hrp.Position, maxDist)
             if okAllowed then
-                if turkeyPriorityMode and type(ca) == "table" and ca.PumpkinTurkey == true then
-                    priorityTurkey = uid
-                    break
-                end
                 local autoTapRad = model:GetAttribute("AutoTapRadius")
-                if type(autoTapRad) == "number" and dist <= autoTapRad then
+                if chestPriorityMode and type(autoTapRad) == "number" and dist <= autoTapRad then
                     priorityChest = uid
                 end
                 if dist < nearestDist then
@@ -185,8 +143,7 @@ function AutoTapEngine.Init(ctx)
             end
         end
 
-        local chosen = priorityTurkey or priorityChest or nearestUid
-        Engine._cachedTargetIsTurkey = (priorityTurkey ~= nil)
+        local chosen = (chestPriorityMode and priorityChest) or nearestUid
         return chosen, maxDist
     end
 
@@ -239,7 +196,6 @@ function AutoTapEngine.Init(ctx)
         end
 
         Engine._lastTapAt = now
-        ctx.Runtime.Telemetry.TurkeyHits = ctx.Runtime.Telemetry.TurkeyHits + 1
         ctx.Runtime.Status.Farm = string.format("Tapping UID %s (%.1f cps)", tostring(uid), 1 / interval)
 
         -- Route through game's official AutoClicker_Nearby signal when wired, else Network UnreliableFire
