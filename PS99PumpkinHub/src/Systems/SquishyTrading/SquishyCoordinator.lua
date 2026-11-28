@@ -225,7 +225,7 @@ function SquishyCoordinator.Init(ctx)
         end
     end
 
-    function Coordinator.Start()
+    function SquishyCoordinator.Start()
         if ctx.SquishyStore and ctx.SquishyStore.BindMerchantListener then
             ctx.SquishyStore.BindMerchantListener()
         end
