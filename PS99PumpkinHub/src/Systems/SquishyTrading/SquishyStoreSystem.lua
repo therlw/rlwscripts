@@ -180,34 +180,100 @@ function SquishyStoreSystem.Init(ctx)
     end
 
     --------------------------------------------------------------------
-    -- 1. Auto Unlock Selected Boxes (BX_Hold)
+    -- 1. Auto Unlock Selected Boxes & Stock Lock Filter (BX_Hold)
     --------------------------------------------------------------------
-    function Store.TryUnlockSelectedBoxes()
-        local ST = States.SquishyTrading
-        if not ST.AutoUnlockSelectedBoxes or not Net.IsInMysteryStore() then return false end
+    local function syncBoxLocksBySelection(selectedNames, allowLockUnselected)
         if os.clock() - (Cooldowns.LastLockCheckAt or 0) < (CONFIG.BoxLockCooldown or 0.45) then
             return false
         end
 
         local M = Net.Mod
         if not M.MS_Types or not M.MS_Boxes then return false end
-        local selectedSet = Utils.arrayToSet(ST.SelectedUnlockBoxes)
+        local selectedSet = Utils.arrayToSet(selectedNames)
         local locks = getBoxLocks()
         local startIdx = M.MS_Types.LOCKABLE_FROM or 2
         local count = M.MS_Boxes.Count and M.MS_Boxes.Count() or 5
 
         for idx = startIdx, count do
             local boxDef = M.MS_Boxes.Box(idx)
-            local wantsUnlocked = boxDef and (selectedSet[boxDef.Name] == true or selectedSet[boxDef.Id] == true)
-            if wantsUnlocked and M.MS_Types.BoxLocked and M.MS_Types.BoxLocked(locks, idx) then
-                Cooldowns.LastLockCheckAt = os.clock()
-                local ok = Net.PlotInvoke(M.MS_Types.NET.LockBox, idx, false)
-                if ok then
-                    ctx.Runtime.Telemetry.BoxesUnlocked = (ctx.Runtime.Telemetry.BoxesUnlocked or 0) + 1
-                    ctx.Runtime.Status.Event = "Unlocked box: " .. tostring(boxDef.Name)
-                    return true
+            if boxDef then
+                local wantedStock = selectedSet[boxDef.Name] == true or selectedSet[boxDef.Id] == true
+                local isLocked = M.MS_Types.BoxLocked and M.MS_Types.BoxLocked(locks, idx) == true
+
+                if wantedStock and isLocked then
+                    Cooldowns.LastLockCheckAt = os.clock()
+                    local ok = Net.PlotInvoke(M.MS_Types.NET.LockBox, idx, false)
+                    if ok then
+                        ctx.Runtime.Telemetry.BoxesUnlocked = (ctx.Runtime.Telemetry.BoxesUnlocked or 0) + 1
+                        ctx.Runtime.Status.Event = "Unlocked box: " .. tostring(boxDef.Name)
+                        return true
+                    end
+                    return false
+                elseif allowLockUnselected and (not wantedStock) and (not isLocked) then
+                    Cooldowns.LastLockCheckAt = os.clock()
+                    local ok = Net.PlotInvoke(M.MS_Types.NET.LockBox, idx, true)
+                    if ok then
+                        ctx.Runtime.Status.Event = "Locked box (off booth): " .. tostring(boxDef.Name)
+                        return true
+                    end
+                    return false
                 end
-                return false
+            end
+        end
+        return false
+    end
+
+    function Store.TryUnlockSelectedBoxes()
+        local ST = States.SquishyTrading
+        if not ST.AutoUnlockSelectedBoxes or not Net.IsInMysteryStore() then return false end
+        -- Let AutoStock's box filter own BX_Hold when both are active so locks never ping-pong
+        if ST.AutoStockBooth and ST.AutoFilterStockBoxes then return false end
+        return syncBoxLocksBySelection(ST.SelectedUnlockBoxes, false)
+    end
+
+    function Store.TrySyncStockLocks()
+        local ST = States.SquishyTrading
+        if not ST.AutoStockBooth or not ST.AutoFilterStockBoxes or not Net.IsInMysteryStore() then
+            return false
+        end
+        return syncBoxLocksBySelection(ST.SelectedStockBoxes, true)
+    end
+
+    function Store.TryUnstockFiltered()
+        local ST = States.SquishyTrading
+        if not ST.AutoStockBooth or not ST.AutoFilterStockBoxes or not ST.AutoUnstockFiltered or not Net.IsInMysteryStore() then
+            return false
+        end
+        if os.clock() - (Cooldowns.LastLockCheckAt or 0) < (CONFIG.BoxLockCooldown or 0.45) then
+            return false
+        end
+
+        local M = Net.Mod
+        local plot = Net.GetPlot()
+        if not plot or not M.MS_Types or not M.MS_Boxes then return false end
+
+        local boothSave = plot:Save(M.MS_Types.VAR.Booth)
+        if type(boothSave) ~= "table" then return false end
+
+        local selectedSet = Utils.arrayToSet(ST.SelectedStockBoxes)
+        local lockableFrom = M.MS_Types.LOCKABLE_FROM or 2
+
+        for slotKey, entry in pairs(boothSave) do
+            if M.MS_Types.SlotIndex(tostring(slotKey)) and type(entry) == "table" and type(entry.Id) == "string" then
+                local idx = M.MS_Boxes.Index and M.MS_Boxes.Index(entry.Id)
+                if type(idx) == "number" and idx >= lockableFrom then
+                    local boxDef = M.MS_Boxes.Box(idx)
+                    local wanted = boxDef and (selectedSet[boxDef.Name] == true or selectedSet[boxDef.Id] == true)
+                    if not wanted then
+                        Cooldowns.LastLockCheckAt = os.clock()
+                        local ok = Net.PlotInvoke(M.MS_Types.NET.UnstockBox, idx)
+                        if ok then
+                            ctx.Runtime.Status.Event = "Recalled box from booth: " .. tostring(boxDef and boxDef.Name or entry.Id)
+                            return true
+                        end
+                        return false
+                    end
+                end
             end
         end
         return false
@@ -219,6 +285,10 @@ function SquishyStoreSystem.Init(ctx)
     function Store.TryStockBooth()
         local ST = States.SquishyTrading
         if not ST.AutoStockBooth or not Net.IsInMysteryStore() then return false end
+        if ST.AutoFilterStockBoxes then
+            if Store.TrySyncStockLocks() then return true end
+            if Store.TryUnstockFiltered() then return true end
+        end
         if os.clock() - (Cooldowns.LastStockCheckAt or 0) < 0.45 then
             return os.clock() < (Store._stockingUntil or 0)
         end

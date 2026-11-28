@@ -71,7 +71,9 @@ function SquishyCoordinator.Init(ctx)
         local Store = ctx.SquishyStore
         if not Store then return end
 
-        -- 1. Always unlock selected boxes before stocking or combining
+        -- 1. Sync stock lock policy & unlock selected boxes before stocking or combining
+        if Store.TrySyncStockLocks() then return end
+        if Store.TryUnstockFiltered() then return end
         if Store.TryUnlockSelectedBoxes() then return end
 
         -- 2. Upgrade store level (Squishy Area) & optimize decor / upgrades
@@ -133,6 +135,10 @@ function SquishyCoordinator.Init(ctx)
 
         local uBox = s:match("^Unlocked box: (.+)$")
         if uBox then return "Kutu kilidi açıldı: " .. uBox end
+        local lBox = s:match("^Locked box %(off booth%): (.+)$")
+        if lBox then return "Kutu kilitlendi (stand dışı): " .. lBox end
+        local rBox = s:match("^Recalled box from booth: (.+)$")
+        if rBox then return "Standdan geri çekildi: " .. rBox end
         local lvlN, lvlP = s:match("^Bought Squishy Area Level (%d+) %(%$(.+)%)$")
         if lvlN then return string.format("Mağaza Seviye %s alındı (%s)", lvlN, lvlP) end
         local cTot, cName, cPlus = s:match("^Combined (%d+)x (.+) %(%+(%d+)%)$")

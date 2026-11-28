@@ -135,6 +135,47 @@ function SquishyTradingTab.Init(ctx)
     end)
 
     UI.createBoundToggle(Tab, {
+        name = "Stok Kutusu Filtresi (Seçilmeyenleri Kilitle)",
+        flag = "STAutoFilterStockBoxes",
+        value = ST.AutoFilterStockBoxes,
+        description = "Aktifken sadece aşağıda seçilen kutuların kilidini açar, diğer Rare..Mythical kutuları otomatik kilitler (Basic Box oyun gereği hep açıktır)",
+    }, function()
+        return ST.AutoFilterStockBoxes
+    end, function(v)
+        ST.AutoFilterStockBoxes = (v == true)
+    end)
+
+    UI.createBoundDropdown(Tab, {
+        name = "Stoklanacak Kutular (Auto Stock)",
+        flag = "STSelectedStockBoxes",
+        options = { "Rare Box", "Epic Box", "Legendary Box", "Mythical Box" },
+        labels = {
+            ["Rare Box"] = "Rare Box (Lv.2)",
+            ["Epic Box"] = "Epic Box (Lv.3)",
+            ["Legendary Box"] = "Legendary Box (Lv.4)",
+            ["Mythical Box"] = "Mythical Box (Lv.5)",
+        },
+        value = ST.SelectedStockBoxes,
+        multiSelect = true,
+        description = "Standda satılmasını istediğin kutuları seç; seçilmeyenler kilitlenip stand dışı bırakılır",
+    }, function()
+        return ST.SelectedStockBoxes
+    end, function(v)
+        ST.SelectedStockBoxes = v
+    end)
+
+    UI.createBoundToggle(Tab, {
+        name = "Seçilmeyen Kutuları Standdan Geri Çek",
+        flag = "STAutoUnstockFiltered",
+        value = ST.AutoUnstockFiltered,
+        description = "Filtre aktifken standa önceden konmuş olan seçili olmayan Rare..Mythical kutuları geri alır",
+    }, function()
+        return ST.AutoUnstockFiltered
+    end, function(v)
+        ST.AutoUnstockFiltered = (v == true)
+    end)
+
+    UI.createBoundToggle(Tab, {
         name = "Auto Unlock Selected Boxes",
         flag = "STAutoUnlockBoxes",
         value = ST.AutoUnlockSelectedBoxes,

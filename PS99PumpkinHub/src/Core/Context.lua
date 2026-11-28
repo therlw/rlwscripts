@@ -80,6 +80,9 @@ function Context.New(opts)
             AutoTeleportBestArea = false,
             AutoBuyNextArea = false,
             AutoStockBooth = false,
+            AutoFilterStockBoxes = false,
+            SelectedStockBoxes = { "Rare Box", "Epic Box", "Legendary Box", "Mythical Box" },
+            AutoUnstockFiltered = false,
 
             AutoUnlockSelectedBoxes = false,
             SelectedUnlockBoxes = { "Rare Box", "Epic Box", "Legendary Box", "Mythical Box" },
