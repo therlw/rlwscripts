@@ -549,8 +549,9 @@ function PumpkinOptimizer.Init(ctx)
                             for _, subItem in ipairs(item:GetChildren()) do
                                 processZoneItem(subItem)
                             end
-                    else
-                        processZoneItem(item)
+                        else
+                            processZoneItem(item)
+                        end
                     end
                 end
             end
