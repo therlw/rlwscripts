@@ -71,18 +71,14 @@ function SquishyCoordinator.Init(ctx)
         local Store = ctx.SquishyStore
         if not Store then return end
 
-        -- Pause BreakArea farming while combining+stocking selected boxes cleanly onto open booth slots
-        local activelyStocking = Store.IsActivelyStocking and Store.IsActivelyStocking()
-        local shouldPauseFarm = activelyStocking or (Store.ShouldPauseFarmForStock and Store.ShouldPauseFarmForStock())
-        ctx.Runtime._pauseBreakFarmingForStock = (shouldPauseFarm == true)
-        if activelyStocking then
-            Store.TryStockBooth()
-            return
-        end
-
-        -- 1. Sync stock lock policy, combine bag stacks first, recall filtered/excess booth boxes & unlock
+        -- 1. Sync stock lock policy & immediately serve waiting Celebrity/BigSpender/Collector requests
         if Store.TrySyncStockLocks() then return end
         if Store.TryUnlockSelectedBoxes() then return end
+        if Store.HasWantedCustomerToStock and Store.HasWantedCustomerToStock() then
+            if Store.TryStockBooth() then return end
+        end
+
+        -- 2. Combine bag stacks first & recall unselected booth boxes
         if Store.TryCombineSelectedBoxes() then return end
         if Store.TryUnstockFiltered() then return end
 
@@ -292,10 +288,6 @@ function SquishyCoordinator.Init(ctx)
     end
 
     function SquishyCoordinator.Start()
-        Lifecycle.RegisterCleanup(function()
-            ctx.Runtime._pauseBreakFarmingForStock = false
-        end)
-
         if ctx.SquishyStore and ctx.SquishyStore.BindMerchantListener then
             ctx.SquishyStore.BindMerchantListener()
         end

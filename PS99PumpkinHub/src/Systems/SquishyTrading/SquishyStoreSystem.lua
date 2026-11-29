@@ -139,32 +139,6 @@ function SquishyStoreSystem.Init(ctx)
         return {}
     end
 
-    local function hasUnlockedStockableBoxes()
-        local M = Net.Mod
-        if not M.MS_Types or not M.MS_Boxes or not M.LootboxItem then return false end
-        local ST = States.SquishyTrading
-        local filterActive = ST.AutoFilterStockBoxes == true
-        local selectedSet = filterActive and Utils.arrayToSet(ST.SelectedStockBoxes) or nil
-        local locks = getBoxLocks()
-        local count = M.MS_Boxes.Count and M.MS_Boxes.Count() or 5
-        for idx = 1, count do
-            local boxDef = M.MS_Boxes.Box(idx)
-            if boxDef then
-                local isLocked = M.MS_Types.BoxLocked and M.MS_Types.BoxLocked(locks, idx)
-                local matchesFilter = (not filterActive) or (selectedSet[boxDef.Name] == true or selectedSet[boxDef.Id] == true)
-                if not isLocked and matchesFilter then
-                    local okCnt, cnt = pcall(function()
-                        return M.LootboxItem(boxDef.Id):CountAny()
-                    end)
-                    if okCnt and type(cnt) == "number" and cnt > 0 then
-                        return true
-                    end
-                end
-            end
-        end
-        return false
-    end
-
     function Store.IsBoothFull()
         local M = Net.Mod
         if M.Pad and M.Pad.BoothFull then
@@ -205,10 +179,9 @@ function SquishyStoreSystem.Init(ctx)
         return padPos and (padPos + Vector3.new(0, 0, 14)) or nil
     end
 
-    -- Step off StockPad and resume break farming once stocking finishes or filter cleanup is needed.
+    -- Step off StockPad back to BreakArea whenever no stocking action needs the pad.
     local function ensureOffStockPad()
         Store._stockingUntil = 0
-        ctx.Runtime._pauseBreakFarmingForStock = false
         if not Store.IsOnStockPad() then return false end
         local exitPos = resolveBreakAreaLandingPos()
         if not exitPos then return false end
@@ -221,43 +194,81 @@ function SquishyStoreSystem.Init(ctx)
         return true
     end
 
-    local function isBasicExcludedFromBooth(ST)
-        local M = Net.Mod
-        local basicDef = M.MS_Boxes and M.MS_Boxes.Box and M.MS_Boxes.Box(1)
-        local stockSet = Utils.arrayToSet(ST.SelectedStockBoxes)
-        if not basicDef or next(stockSet) == nil then return false end
-        return stockSet[basicDef.Name] ~= true and stockSet[basicDef.Id] ~= true
-    end
-
-    function Store.IsActivelyStocking()
-        return States.SquishyTrading.AutoStockBooth == true
-            and os.clock() < (Store._stockingUntil or 0)
-            and Store.IsOnStockPad()
-            and not Store.IsBoothFull()
-            and hasUnlockedStockableBoxes()
-    end
-
-    function Store.ShouldPauseFarmForStock()
+    -- MysteryStoreFill.Next only pre-stocks Basic Box passively; tier 2..5 boxes are ONLY stocked
+    -- when an incoming/waiting customer in Booth.WantedRungs requests them (even swapping a full booth).
+    local function analyzeStockDemand()
         local ST = States.SquishyTrading
-        if not ST.AutoStockBooth or not ST.AutoFilterStockBoxes or not Net.IsInMysteryStore() then
-            Store._stockPauseStartedAt = nil
-            return false
+        local M = Net.Mod
+        if not M.MS_Types or not M.MS_Boxes or not M.LootboxItem then
+            return false, false, false
         end
-        if Store.IsBoothFull() or not isBasicExcludedFromBooth(ST) or not hasUnlockedStockableBoxes() then
-            Store._stockPauseStartedAt = nil
-            return false
+
+        local plot = Net.GetPlot()
+        local plotModel = Net.GetPlotModel()
+        local stockPad = plotModel and plotModel:FindFirstChild("StockPad")
+        local canStockAttr = stockPad and stockPad:GetAttribute("CanStock")
+        local padCanStock = (type(canStockAttr) ~= "boolean") or canStockAttr == true
+
+        local filterActive = ST.AutoFilterStockBoxes == true
+        local selectedSet = Utils.arrayToSet(ST.SelectedStockBoxes)
+        local locks = getBoxLocks()
+
+        local wantedSet = {}
+        local boothCounts = { 0, 0, 0, 0, 0 }
+        if plot then
+            local boothMod = M.MSCmds and M.MSCmds.Feature and M.MSCmds.Feature("Booth")
+            if boothMod and boothMod.WantedRungs then
+                local okW, wr = pcall(boothMod.WantedRungs, plot)
+                if okW and type(wr) == "table" then
+                    wantedSet = wr
+                end
+            end
+            local boothSave = plot:Save(M.MS_Types.VAR.Booth)
+            if type(boothSave) == "table" then
+                for slotKey, entry in pairs(boothSave) do
+                    if M.MS_Types.SlotIndex(tostring(slotKey)) and type(entry) == "table" and type(entry.Id) == "string" then
+                        local bIdx = M.MS_Boxes.Index and M.MS_Boxes.Index(entry.Id)
+                        if type(bIdx) == "number" and bIdx >= 1 and bIdx <= 5 then
+                            boothCounts[bIdx] = boothCounts[bIdx] + 1
+                        end
+                    end
+                end
+            end
         end
-        local now = os.clock()
-        if now < (Store._stockPauseCooldownUntil or 0) then
-            return false
+
+        local hasWantedReady = false
+        local hasCommonReady = false
+        local count = M.MS_Boxes.Count and M.MS_Boxes.Count() or 5
+        local boothFull = Store.IsBoothFull()
+
+        for idx = 1, count do
+            local boxDef = M.MS_Boxes.Box(idx)
+            if boxDef then
+                local isLocked = M.MS_Types.BoxLocked and M.MS_Types.BoxLocked(locks, idx) == true
+                local isSelected = (not filterActive) or (selectedSet[boxDef.Name] == true or selectedSet[boxDef.Id] == true)
+                if not isLocked and isSelected then
+                    local okCnt, cnt = pcall(function() return M.LootboxItem(boxDef.Id):CountAny() end)
+                    if okCnt and type(cnt) == "number" and cnt > 0 then
+                        if idx == 1 then
+                            if not boothFull then
+                                hasCommonReady = true
+                            end
+                        elseif wantedSet[idx] == true and boothCounts[idx] == 0 then
+                            hasWantedReady = true
+                        end
+                    end
+                end
+            end
         end
-        Store._stockPauseStartedAt = Store._stockPauseStartedAt or now
-        if now - Store._stockPauseStartedAt > 10.0 then
-            Store._stockPauseStartedAt = nil
-            Store._stockPauseCooldownUntil = now + 3.0
-            return false
-        end
-        return true
+
+        return (hasWantedReady or hasCommonReady) and padCanStock, hasWantedReady, padCanStock
+    end
+
+    function Store.HasWantedCustomerToStock()
+        local ST = States.SquishyTrading
+        if not ST.AutoStockBooth or not Net.IsInMysteryStore() then return false end
+        local shouldVisit, hasWantedReady, padCanStock = analyzeStockDemand()
+        return shouldVisit == true and hasWantedReady == true and padCanStock == true
     end
 
     --------------------------------------------------------------------
@@ -416,11 +427,14 @@ function SquishyStoreSystem.Init(ctx)
     function Store.TryStockBooth()
         local ST = States.SquishyTrading
         if not ST.AutoStockBooth or not Net.IsInMysteryStore() then return false end
-        if Store.IsActivelyStocking() then
-            ctx.Runtime.Status.Event = "Stocking Squishy Booth..."
-            return true
+
+        local shouldVisit, hasWantedReady = analyzeStockDemand()
+        if not shouldVisit then
+            ensureOffStockPad()
+            return false
         end
-        if ST.AutoFilterStockBoxes then
+
+        if ST.AutoFilterStockBoxes and not hasWantedReady then
             if Store.TrySyncStockLocks() then return true end
             if Store.TryUnstockFiltered() then return true end
             local basicDef, ratio1, invBasic = getBasicCombineInfo(ST)
@@ -432,15 +446,9 @@ function SquishyStoreSystem.Init(ctx)
                 return true
             end
         end
-        if os.clock() - (Cooldowns.LastStockCheckAt or 0) < 0.45 then
-            return os.clock() < (Store._stockingUntil or 0)
-        end
 
-        local boothFull = Store.IsBoothFull()
-        local hasBoxes = hasUnlockedStockableBoxes()
-        if boothFull or not hasBoxes then
-            ensureOffStockPad()
-            return false
+        if os.clock() - (Cooldowns.LastStockCheckAt or 0) < 0.35 then
+            return os.clock() < (Store._stockingUntil or 0)
         end
 
         local plotModel = Net.GetPlotModel()
@@ -448,33 +456,20 @@ function SquishyStoreSystem.Init(ctx)
         local padPos = Utils.getInstancePos(stockPad)
         if not padPos then return false end
 
-        -- Pause BreakArea tapping/pets during the brief StockPad fill when Basic Box isn't selected,
-        -- otherwise fast chest drops keep refilling Box 1 before StockPad reaches Mythical Box.
-        local pauseForCleanStock = ST.AutoFilterStockBoxes == true and isBasicExcludedFromBooth(ST)
-
         Cooldowns.LastStockCheckAt = os.clock()
         if not Store.IsOnStockPad() then
-            if pauseForCleanStock then
-                ctx.Runtime._pauseBreakFarmingForStock = true
-            end
             local arrived = moveNearTarget(padPos, 2.2, 2.2, function()
                 return not States.SquishyTrading.AutoStockBooth
             end)
             if arrived then
-                Store._stockingUntil = os.clock() + (pauseForCleanStock and 3.6 or 1.8)
+                Store._stockingUntil = os.clock() + 1.4
                 ctx.Runtime.Status.Event = "Stocking Squishy Booth..."
                 return true
             end
-            ctx.Runtime._pauseBreakFarmingForStock = false
             return false
         end
 
-        if pauseForCleanStock then
-            ctx.Runtime._pauseBreakFarmingForStock = true
-        end
-        if os.clock() >= (Store._stockingUntil or 0) then
-            Store._stockingUntil = os.clock() + (pauseForCleanStock and 2.5 or 1.2)
-        end
+        Store._stockingUntil = os.clock() + 0.9
         ctx.Runtime.Status.Event = "Stocking Squishy Booth..."
         return true
     end

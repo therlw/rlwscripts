@@ -240,7 +240,7 @@ function SquishyTradingTab.Init(ctx)
         },
         value = ST.SelectedStockBoxes,
         multiSelect = true,
-        description = "Standda sadece burada seçili olan kutuların satılmasına izin verir; diğerleri kilitlenip standdan çekilir",
+        description = "Sadece seçili kutular açık kalır (oyun gereği Rare..Mythical kutular yalnızca isteyen müşteri geldiğinde standa koyulur; seçilmeyenler kilitlenip birleştirilir)",
     }, function()
         return ST.SelectedStockBoxes
     end, function(v)

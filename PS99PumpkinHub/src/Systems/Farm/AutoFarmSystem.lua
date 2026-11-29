@@ -228,18 +228,10 @@ function AutoFarmSystem.Init(ctx)
     end
 
     local function stepEfficientFarm()
-        if not States.Farm.AutoEfficientFarm or ctx.Runtime._pauseBreakFarmingForStock then
+        if not States.Farm.AutoEfficientFarm then
             if FarmSys._wasFastFarmActive then
                 FarmSys._wasFastFarmActive = false
                 releaseFastFarmHold(true)
-                local M = Net.Mod
-                if ctx.Runtime._pauseBreakFarmingForStock and M.AutoFarmCmds and M.AutoFarmCmds.IsEnabled and M.AutoFarmCmds.Disable then
-                    pcall(function()
-                        if M.AutoFarmCmds.IsEnabled() then
-                            M.AutoFarmCmds.Disable()
-                        end
-                    end)
-                end
             end
             return
         end
