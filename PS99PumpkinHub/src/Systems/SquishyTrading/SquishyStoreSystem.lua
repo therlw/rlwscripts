@@ -303,7 +303,11 @@ function SquishyStoreSystem.Init(ctx)
                     and basicDef ~= nil
                     and (combineSet[basicDef.Name] == true or combineSet[basicDef.Id] == true)
 
-                local shouldCombineFlush = combineBasic and ratio1 >= 1 and (boothBasicCount + invBasic >= ratio1)
+                local shouldCombineFlush = combineBasic
+                    and ratio1 >= 1
+                    and invBasic < ratio1
+                    and (boothBasicCount >= 3 or (boothBasicCount + invBasic >= ratio1 and Store.IsBoothFull()))
+                    and (boothBasicCount + invBasic >= ratio1)
                 local shouldFreeFullBooth = Store.IsBoothFull()
                     and (os.clock() - (Store._lastBasicClearAt or 0) >= 12)
                     and hasUnlockedStockableBoxes()

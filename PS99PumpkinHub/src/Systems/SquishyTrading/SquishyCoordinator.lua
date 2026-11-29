@@ -71,13 +71,13 @@ function SquishyCoordinator.Init(ctx)
         local Store = ctx.SquishyStore
         if not Store then return end
 
-        -- 1. Sync stock lock policy, recall filtered/excess Basic boxes & unlock selected boxes
+        -- 1. Sync stock lock policy, combine bag stacks first, recall filtered/excess booth boxes & unlock
         if Store.TrySyncStockLocks() then return end
-        if Store.TryUnstockFiltered() then return end
         if Store.TryUnlockSelectedBoxes() then return end
-
-        -- 2. Combine BreakArea drops up the ladder BEFORE visiting StockPad, then ascend/stock
         if Store.TryCombineSelectedBoxes() then return end
+        if Store.TryUnstockFiltered() then return end
+
+        -- 2. Upgrade store level (Squishy Area) & stock selected boxes onto Booth
         if Store.TryBuyNextArea() then return end
         if Store.TryStockBooth() then
             Store.TryOpenSquishyGifts()
