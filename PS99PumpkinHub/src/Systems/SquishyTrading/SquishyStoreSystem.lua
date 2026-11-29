@@ -183,6 +183,43 @@ function SquishyStoreSystem.Init(ctx)
         return false
     end
 
+    local function resolveBreakAreaLandingPos()
+        local plot = Net.GetPlot()
+        local M = Net.Mod
+        if plot and M.MSCmds and M.MSCmds.Feature then
+            local base = M.MSCmds.Feature("Base")
+            if base and base.ZoneLanding then
+                local okZ, cf = pcall(base.ZoneLanding, plot)
+                if okZ and typeof(cf) == "CFrame" then
+                    return cf.Position
+                end
+            end
+        end
+        local parts = Net.GetMysteryStoreBreakZoneParts()
+        if parts[1] then
+            return parts[1].Position + Vector3.new(0, 4, 0)
+        end
+        local plotModel = Net.GetPlotModel()
+        local stockPad = plotModel and plotModel:FindFirstChild("StockPad")
+        local padPos = Utils.getInstancePos(stockPad)
+        return padPos and (padPos + Vector3.new(0, 0, 14)) or nil
+    end
+
+    -- Step off StockPad before unstocking/combining so the server pad doesn't restock recalled boxes back onto the booth.
+    local function ensureOffStockPad()
+        Store._stockingUntil = 0
+        if not Store.IsOnStockPad() then return false end
+        local exitPos = resolveBreakAreaLandingPos()
+        if not exitPos then return false end
+        if os.clock() - (Store._lastLeavePadAt or 0) < 0.25 then return true end
+        Store._lastLeavePadAt = os.clock()
+        Cooldowns.LastTeleportBestAt = os.clock()
+        moveNearTarget(exitPos, 4.5, 4.5, function()
+            return not Net.IsInMysteryStore()
+        end)
+        return true
+    end
+
     --------------------------------------------------------------------
     -- 1. Auto Unlock Selected Boxes & Stock Lock Filter (BX_Hold)
     --------------------------------------------------------------------
@@ -322,6 +359,7 @@ function SquishyStoreSystem.Init(ctx)
         local idx, boxDef = findUnstockCandidate()
         if not idx then return false end
 
+        ensureOffStockPad()
         local M = Net.Mod
         Cooldowns.LastLockCheckAt = os.clock()
         local ok = Net.PlotInvoke(M.MS_Types.NET.UnstockBox, idx)
@@ -346,7 +384,7 @@ function SquishyStoreSystem.Init(ctx)
                 or (ST.AutoUnstockFiltered and findUnstockCandidate() ~= nil)
                 or (basicDef ~= nil and invBasic >= ratio1)
             then
-                Store._stockingUntil = 0
+                ensureOffStockPad()
                 return true
             end
         end
@@ -357,7 +395,7 @@ function SquishyStoreSystem.Init(ctx)
         local boothFull = Store.IsBoothFull()
         local hasBoxes = hasUnlockedStockableBoxes()
         if boothFull or not hasBoxes then
-            Store._stockingUntil = 0
+            ensureOffStockPad()
             return false
         end
 
@@ -924,26 +962,7 @@ function SquishyStoreSystem.Init(ctx)
             return false
         end
 
-        local plot = Net.GetPlot()
-        if not plot then return false end
-
-        local standPos = nil
-        local M = Net.Mod
-        if M.MSCmds and M.MSCmds.Feature then
-            local base = M.MSCmds.Feature("Base")
-            if base and base.ZoneLanding then
-                local okZ, cf = pcall(base.ZoneLanding, plot)
-                if okZ and typeof(cf) == "CFrame" then
-                    standPos = cf.Position
-                end
-            end
-        end
-        if not standPos then
-            local parts = Net.GetMysteryStoreBreakZoneParts()
-            if parts[1] then
-                standPos = parts[1].Position + Vector3.new(0, 4, 0)
-            end
-        end
+        local standPos = resolveBreakAreaLandingPos()
         if not standPos then return false end
 
         Cooldowns.LastTeleportBestAt = os.clock()
