@@ -26,7 +26,6 @@ function SquishyStoreSystem.Init(ctx)
     local Store = {
         _liveDecorState = nil,
         _stockingUntil = 0,
-        _lastBasicClearAt = 0,
     }
 
     local BOX_NAMES = {
@@ -187,13 +186,9 @@ function SquishyStoreSystem.Init(ctx)
     --------------------------------------------------------------------
     -- 1. Auto Unlock Selected Boxes & Stock Lock Filter (BX_Hold)
     --------------------------------------------------------------------
-    local function syncBoxLocksBySelection(selectedNames, allowLockUnselected)
-        if os.clock() - (Cooldowns.LastLockCheckAt or 0) < (CONFIG.BoxLockCooldown or 0.45) then
-            return false
-        end
-
+    local function findPendingLockAction(selectedNames, allowLockUnselected)
         local M = Net.Mod
-        if not M.MS_Types or not M.MS_Boxes then return false end
+        if not M.MS_Types or not M.MS_Boxes then return nil end
         local selectedSet = Utils.arrayToSet(selectedNames)
         local locks = getBoxLocks()
         local startIdx = M.MS_Types.LOCKABLE_FROM or 2
@@ -204,26 +199,34 @@ function SquishyStoreSystem.Init(ctx)
             if boxDef then
                 local wantedStock = selectedSet[boxDef.Name] == true or selectedSet[boxDef.Id] == true
                 local isLocked = M.MS_Types.BoxLocked and M.MS_Types.BoxLocked(locks, idx) == true
-
                 if wantedStock and isLocked then
-                    Cooldowns.LastLockCheckAt = os.clock()
-                    local ok = Net.PlotInvoke(M.MS_Types.NET.LockBox, idx, false)
-                    if ok then
-                        ctx.Runtime.Telemetry.BoxesUnlocked = (ctx.Runtime.Telemetry.BoxesUnlocked or 0) + 1
-                        ctx.Runtime.Status.Event = "Unlocked box: " .. tostring(boxDef.Name)
-                        return true
-                    end
-                    return false
+                    return idx, false, boxDef
                 elseif allowLockUnselected and (not wantedStock) and (not isLocked) then
-                    Cooldowns.LastLockCheckAt = os.clock()
-                    local ok = Net.PlotInvoke(M.MS_Types.NET.LockBox, idx, true)
-                    if ok then
-                        ctx.Runtime.Status.Event = "Locked box (off booth): " .. tostring(boxDef.Name)
-                        return true
-                    end
-                    return false
+                    return idx, true, boxDef
                 end
             end
+        end
+        return nil
+    end
+
+    local function syncBoxLocksBySelection(selectedNames, allowLockUnselected)
+        if os.clock() - (Cooldowns.LastLockCheckAt or 0) < (CONFIG.BoxLockCooldown or 0.45) then
+            return false
+        end
+        local idx, targetLocked, boxDef = findPendingLockAction(selectedNames, allowLockUnselected)
+        if not idx then return false end
+
+        local M = Net.Mod
+        Cooldowns.LastLockCheckAt = os.clock()
+        local ok = Net.PlotInvoke(M.MS_Types.NET.LockBox, idx, targetLocked)
+        if ok then
+            if targetLocked then
+                ctx.Runtime.Status.Event = "Locked box (off booth): " .. tostring(boxDef.Name)
+            else
+                ctx.Runtime.Telemetry.BoxesUnlocked = (ctx.Runtime.Telemetry.BoxesUnlocked or 0) + 1
+                ctx.Runtime.Status.Event = "Unlocked box: " .. tostring(boxDef.Name)
+            end
+            return true
         end
         return false
     end
@@ -244,21 +247,14 @@ function SquishyStoreSystem.Init(ctx)
         return syncBoxLocksBySelection(ST.SelectedStockBoxes, true)
     end
 
-    function Store.TryUnstockFiltered()
+    local function findUnstockCandidate()
         local ST = States.SquishyTrading
-        if not ST.AutoStockBooth or not ST.AutoFilterStockBoxes or not ST.AutoUnstockFiltered or not Net.IsInMysteryStore() then
-            return false
-        end
-        if os.clock() - (Cooldowns.LastLockCheckAt or 0) < (CONFIG.BoxLockCooldown or 0.45) then
-            return false
-        end
-
         local M = Net.Mod
         local plot = Net.GetPlot()
-        if not plot or not M.MS_Types or not M.MS_Boxes then return false end
+        if not plot or not M.MS_Types or not M.MS_Boxes then return nil end
 
         local boothSave = plot:Save(M.MS_Types.VAR.Booth)
-        if type(boothSave) ~= "table" then return false end
+        if type(boothSave) ~= "table" then return nil end
 
         local selectedSet = Utils.arrayToSet(ST.SelectedStockBoxes)
         local lockableFrom = M.MS_Types.LOCKABLE_FROM or 2
@@ -273,59 +269,58 @@ function SquishyStoreSystem.Init(ctx)
                     local boxDef = M.MS_Boxes.Box(idx)
                     local wanted = boxDef and (selectedSet[boxDef.Name] == true or selectedSet[boxDef.Id] == true)
                     if not wanted then
-                        Cooldowns.LastLockCheckAt = os.clock()
-                        local ok = Net.PlotInvoke(M.MS_Types.NET.UnstockBox, idx)
-                        if ok then
-                            ctx.Runtime.Status.Event = "Recalled box from booth: " .. tostring(boxDef and boxDef.Name or entry.Id)
-                            return true
-                        end
-                        return false
+                        return idx, boxDef
                     end
                 end
             end
         end
 
-        -- Basic Box (idx 1) cannot be server-locked; pull it off the booth when not selected
-        -- and either Inv+Booth >= combine ratio OR booth is full with selected boxes waiting in bag.
-        if boothBasicCount > 0 then
+        -- Basic Box (idx 1) cannot be server-locked; only recall when Inv+Booth >= combine ratio.
+        -- Shoppers (tier 1) clear < ratio1 remainders faster than oscillating Bag <-> StockPad.
+        if boothBasicCount > 0 and next(selectedSet) ~= nil then
             local basicDef = M.MS_Boxes.Box(1)
             local wantsBasicOnBooth = basicDef and (selectedSet[basicDef.Name] == true or selectedSet[basicDef.Id] == true)
-            if not wantsBasicOnBooth and next(selectedSet) ~= nil then
-                local invBasic = 0
-                if basicDef and M.LootboxItem then
-                    local okB, cB = pcall(function() return M.LootboxItem(basicDef.Id):CountAny() end)
-                    if okB and type(cB) == "number" then invBasic = cB end
-                end
-
+            if not wantsBasicOnBooth then
                 local ratio1 = (M.Util_Combine and M.Util_Combine.Ratio and M.Util_Combine.Ratio(1)) or 5
                 local combineSet = Utils.arrayToSet(ST.SelectedCombineBoxes)
                 local combineBasic = ST.AutoCombineSelectedBoxes == true
                     and basicDef ~= nil
                     and (combineSet[basicDef.Name] == true or combineSet[basicDef.Id] == true)
-
-                local shouldCombineFlush = combineBasic
-                    and ratio1 >= 1
-                    and invBasic < ratio1
-                    and (boothBasicCount >= 3 or (boothBasicCount + invBasic >= ratio1 and Store.IsBoothFull()))
-                    and (boothBasicCount + invBasic >= ratio1)
-                local shouldFreeFullBooth = Store.IsBoothFull()
-                    and (os.clock() - (Store._lastBasicClearAt or 0) >= 12)
-                    and hasUnlockedStockableBoxes()
-
-                if shouldCombineFlush or shouldFreeFullBooth then
-                    Cooldowns.LastLockCheckAt = os.clock()
-                    if shouldFreeFullBooth and not shouldCombineFlush then
-                        Store._lastBasicClearAt = os.clock()
+                if combineBasic and ratio1 >= 1 then
+                    local invBasic = 0
+                    if M.LootboxItem then
+                        local okB, cB = pcall(function() return M.LootboxItem(basicDef.Id):CountAny() end)
+                        if okB and type(cB) == "number" then invBasic = cB end
                     end
-                    local ok = Net.PlotInvoke(M.MS_Types.NET.UnstockBox, 1)
-                    if ok then
-                        ctx.Runtime.Status.Event = "Recalled box from booth: " .. tostring(basicDef and basicDef.Name or "Basic Box")
-                        return true
+                    if invBasic < ratio1 and (boothBasicCount + invBasic >= ratio1) then
+                        return 1, basicDef
                     end
                 end
             end
         end
 
+        return nil
+    end
+
+    function Store.TryUnstockFiltered()
+        local ST = States.SquishyTrading
+        if not ST.AutoStockBooth or not ST.AutoFilterStockBoxes or not ST.AutoUnstockFiltered or not Net.IsInMysteryStore() then
+            return false
+        end
+        if os.clock() - (Cooldowns.LastLockCheckAt or 0) < (CONFIG.BoxLockCooldown or 0.45) then
+            return false
+        end
+
+        local idx, boxDef = findUnstockCandidate()
+        if not idx then return false end
+
+        local M = Net.Mod
+        Cooldowns.LastLockCheckAt = os.clock()
+        local ok = Net.PlotInvoke(M.MS_Types.NET.UnstockBox, idx)
+        if ok then
+            ctx.Runtime.Status.Event = "Recalled box from booth: " .. tostring(boxDef and boxDef.Name or idx)
+            return true
+        end
         return false
     end
 
@@ -338,6 +333,9 @@ function SquishyStoreSystem.Init(ctx)
         if ST.AutoFilterStockBoxes then
             if Store.TrySyncStockLocks() then return true end
             if Store.TryUnstockFiltered() then return true end
+            if findPendingLockAction(ST.SelectedStockBoxes, true) ~= nil or (ST.AutoUnstockFiltered and findUnstockCandidate() ~= nil) then
+                return true
+            end
         end
         if os.clock() - (Cooldowns.LastStockCheckAt or 0) < 0.45 then
             return os.clock() < (Store._stockingUntil or 0)
@@ -540,6 +538,32 @@ function SquishyStoreSystem.Init(ctx)
         return { Seed = seed, Offers = offers }
     end
 
+    local function getOwnedDecorByTierDesc()
+        local M = Net.Mod
+        if not M.MS_Decor or not M.MiscItem then return {} end
+        local list = {}
+        for _, piece in ipairs(M.MS_Decor.PIECES or {}) do
+            local total = 0
+            local okF, items = pcall(function()
+                return M.MiscItem(piece.Id):FindAny()
+            end)
+            if okF and type(items) == "table" then
+                for _, it in ipairs(items) do
+                    if not (it.IsLocked and it:IsLocked()) then
+                        total = total + ((it.GetAmount and it:GetAmount()) or 0)
+                    end
+                end
+            end
+            if total > 0 then
+                table.insert(list, { id = piece.Id, name = piece.DisplayName, tier = piece.Tier, count = total })
+            end
+        end
+        table.sort(list, function(a, b)
+            return a.tier > b.tier
+        end)
+        return list
+    end
+
     local function getMinEffectivePlinthTier(plot)
         local M = Net.Mod
         if not plot or not M.MS_Decor then return 0, false end
@@ -647,32 +671,6 @@ function SquishyStoreSystem.Init(ctx)
     --------------------------------------------------------------------
     -- 6. Auto Place Best Decor (DP_Arrange onto Plinths)
     --------------------------------------------------------------------
-    local function getOwnedDecorByTierDesc()
-        local M = Net.Mod
-        if not M.MS_Decor or not M.MiscItem then return {} end
-        local list = {}
-        for _, piece in ipairs(M.MS_Decor.PIECES or {}) do
-            local total = 0
-            local okF, items = pcall(function()
-                return M.MiscItem(piece.Id):FindAny()
-            end)
-            if okF and type(items) == "table" then
-                for _, it in ipairs(items) do
-                    if not (it.IsLocked and it:IsLocked()) then
-                        total = total + ((it.GetAmount and it:GetAmount()) or 0)
-                    end
-                end
-            end
-            if total > 0 then
-                table.insert(list, { id = piece.Id, name = piece.DisplayName, tier = piece.Tier, count = total })
-            end
-        end
-        table.sort(list, function(a, b)
-            return a.tier > b.tier
-        end)
-        return list
-    end
-
     local function findPlinthPos(slot)
         local plotModel = Net.GetPlotModel()
         local M = Net.Mod
