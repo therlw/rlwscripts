@@ -76,21 +76,23 @@ function Context.New(opts)
         SquishyTrading = {
             AutoEnterEventWorld = false,
             OptimizeSquishyTrading = false,
+            StrategyPreset = "Titanic + Gargantuan (Mythical Odaklı)",
 
             AutoTeleportBestArea = false,
             AutoBuyNextArea = false,
             AutoStockBooth = false,
-            AutoFilterStockBoxes = false,
-            SelectedStockBoxes = { "Rare Box", "Epic Box", "Legendary Box", "Mythical Box" },
-            AutoUnstockFiltered = false,
+            AutoFilterStockBoxes = true,
+            SelectedStockBoxes = { "Mythical Box" },
+            AutoUnstockFiltered = true,
 
             AutoUnlockSelectedBoxes = false,
-            SelectedUnlockBoxes = { "Rare Box", "Epic Box", "Legendary Box", "Mythical Box" },
+            SelectedUnlockBoxes = { "Mythical Box" },
 
             AutoCombineSelectedBoxes = false,
             SelectedCombineBoxes = { "Basic Box", "Rare Box", "Epic Box", "Legendary Box" },
 
             AutoBuySelectedDecor = false,
+            SmartDecorOnly = true,
             SelectedDecorTiers = { "Basic", "Rare", "Epic", "Legendary", "Mythical" },
             AutoPlaceBestDecor = false,
 

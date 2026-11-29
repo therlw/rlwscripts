@@ -129,6 +129,7 @@ function NetworkBridge.Init(ctx)
     M.Util_Combine = safeReq(Util, "MysteryStoreCombine")
     M.Util_Gift = safeReq(Util, "MysteryStoreGift")
     M.Util_Rarity = safeReq(Util, "MysteryStoreRarity")
+    M.Util_Schedule = safeReq(Util, "MysteryStoreSchedule")
 
     local Net = {
         Mod = M,

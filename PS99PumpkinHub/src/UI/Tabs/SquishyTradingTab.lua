@@ -43,6 +43,11 @@ function SquishyTradingTab.Init(ctx)
         text = tostring(ctx.Runtime.Status.Event or "Squishy Trading mağazası bekleniyor..."),
     })
 
+    UI.SquishyDetailText = Tab:CreateText({
+        name = "Stand, Şans & Çanta Özeti",
+        text = "Rarity: 0% | Celeb: ? | Stand & Çanta bekleniyor...",
+    })
+
     UI.AutoEnterEventWorldToggle = UI.createBoundToggle(Tab, {
         name = "Auto Event World (Otomatik Etkinliğe Gir)",
         flag = "STAutoEnterEventWorld",
@@ -101,6 +106,83 @@ function SquishyTradingTab.Init(ctx)
     --------------------------------------------------------------------
     Tab:CreateSection({ name = "Alanlar, Stand & Kutular" })
 
+    local BASE_PRESET = {
+        AutoTeleportBestArea = true,
+        AutoBuyNextArea = true,
+        AutoStockBooth = true,
+        AutoFilterStockBoxes = true,
+        AutoUnstockFiltered = true,
+        AutoUnlockSelectedBoxes = false,
+        AutoCombineSelectedBoxes = true,
+        AutoBuySelectedDecor = true,
+        SmartDecorOnly = true,
+        SelectedDecorTiers = { "Basic", "Rare", "Epic", "Legendary", "Mythical" },
+        AutoPlaceBestDecor = true,
+        AutoBuySelectedUpgrades = true,
+        SelectedUpgrades = { "BoothSlots", "BoxDrops", "CoinYield", "CustomerFlow", "PadSpeed" },
+        AutoUseSelectedBoosts = true,
+        SelectedBoosts = { "CustomerRarity", "BoxDrops" },
+        AutoOpenGifts = true,
+    }
+
+    local PRESET_OVERRIDES = {
+        ["Titanic + Gargantuan (Mythical Odaklı)"] = {
+            SelectedStockBoxes = { "Mythical Box" },
+            SelectedCombineBoxes = { "Basic Box", "Rare Box", "Epic Box", "Legendary Box" },
+        },
+        ["Titanic Ağırlıklı (Legendary + Mythical)"] = {
+            SelectedStockBoxes = { "Mythical Box", "Legendary Box" },
+            SelectedCombineBoxes = { "Basic Box", "Rare Box", "Epic Box" },
+        },
+        ["Huge + Genel Farm (Epic / Leg / Mythical)"] = {
+            SelectedStockBoxes = { "Mythical Box", "Legendary Box", "Epic Box" },
+            SelectedCombineBoxes = { "Basic Box", "Rare Box" },
+        },
+    }
+
+    UI.createBoundDropdown(Tab, {
+        name = "Hazır Strateji Modu (Preset)",
+        flag = "STStrategyPreset",
+        options = {
+            "Titanic + Gargantuan (Mythical Odaklı)",
+            "Titanic Ağırlıklı (Legendary + Mythical)",
+            "Huge + Genel Farm (Epic / Leg / Mythical)",
+        },
+        value = ST.StrategyPreset or "Titanic + Gargantuan (Mythical Odaklı)",
+        description = "Hedefine göre tek tuşla optimal stand, birleştirme, dekor ve yükseltme ayarlarını seçer",
+    }, function()
+        return ST.StrategyPreset
+    end, function(v)
+        ST.StrategyPreset = v
+    end)
+
+    Tab:CreateButton({
+        name = "Seçili Strateji Modunu Uygula",
+        callback = function()
+            local presetName = ST.StrategyPreset or "Titanic + Gargantuan (Mythical Odaklı)"
+            local overrides = PRESET_OVERRIDES[presetName]
+            if not overrides then return end
+            for k, v in pairs(BASE_PRESET) do
+                ST[k] = (type(v) == "table") and ctx.Utils.deepCopyTable(v) or v
+            end
+            for k, v in pairs(overrides) do
+                ST[k] = (type(v) == "table") and ctx.Utils.deepCopyTable(v) or v
+            end
+            if ctx.ConfigManager then
+                ctx.ConfigManager:SyncUI()
+                ctx.ConfigManager:Save()
+            end
+            if UI.safeNotify then
+                UI.safeNotify({
+                    title = "Squishy Trading",
+                    content = presetName .. " uygulandı ve kaydedildi!",
+                    duration = 3,
+                    force = true,
+                })
+            end
+        end,
+    })
+
     UI.AutoTeleportBestAreaToggle = UI.createBoundToggle(Tab, {
         name = "Auto Teleport To Best Squishy Area",
         flag = "STAutoBestArea",
@@ -148,16 +230,17 @@ function SquishyTradingTab.Init(ctx)
     UI.createBoundDropdown(Tab, {
         name = "Stoklanacak Kutular (Auto Stock)",
         flag = "STSelectedStockBoxes",
-        options = { "Rare Box", "Epic Box", "Legendary Box", "Mythical Box" },
+        options = { "Mythical Box", "Legendary Box", "Epic Box", "Rare Box", "Basic Box" },
         labels = {
-            ["Rare Box"] = "Rare Box (Lv.2)",
-            ["Epic Box"] = "Epic Box (Lv.3)",
-            ["Legendary Box"] = "Legendary Box (Lv.4)",
-            ["Mythical Box"] = "Mythical Box (Lv.5)",
+            ["Mythical Box"] = "Mythical Box (Lv.5 — Celebrity: Titanic + Garg)",
+            ["Legendary Box"] = "Legendary Box (Lv.4 — BigSpender: Titanic)",
+            ["Epic Box"] = "Epic Box (Lv.3 — Collector: Huge)",
+            ["Rare Box"] = "Rare Box (Lv.2 — Shopper)",
+            ["Basic Box"] = "Basic Box (Lv.1 — Oyun Zorunlu Açık)",
         },
         value = ST.SelectedStockBoxes,
         multiSelect = true,
-        description = "Standda satılmasını istediğin kutuları seç; seçilmeyenler kilitlenip stand dışı bırakılır",
+        description = "Standda sadece burada seçili olan kutuların satılmasına izin verir; diğerleri kilitlenip standdan çekilir",
     }, function()
         return ST.SelectedStockBoxes
     end, function(v)
@@ -168,7 +251,7 @@ function SquishyTradingTab.Init(ctx)
         name = "Seçilmeyen Kutuları Standdan Geri Çek",
         flag = "STAutoUnstockFiltered",
         value = ST.AutoUnstockFiltered,
-        description = "Filtre aktifken standa önceden konmuş olan seçili olmayan Rare..Mythical kutuları geri alır",
+        description = "Seçilmeyen Rare..Mythical kutuları ve 5+'ya tamamlanan / yer kaplayan Basic Box'ları birleştirmek için geri çeker",
     }, function()
         return ST.AutoUnstockFiltered
     end, function(v)
@@ -251,6 +334,17 @@ function SquishyTradingTab.Init(ctx)
         return ST.AutoBuySelectedDecor
     end, function(v)
         ST.AutoBuySelectedDecor = (v == true)
+    end)
+
+    UI.createBoundToggle(Tab, {
+        name = "Sadece Güçlendirme Dekoru Al (Akıllı Filtre)",
+        flag = "STSmartDecorOnly",
+        value = ST.SmartDecorOnly ~= false,
+        description = "Kaidelerdeki mevcut dekorları geçemeyecek düşük tier dekorları almayarak Store Coin tasarrufu yapar (Cap: %300)",
+    }, function()
+        return ST.SmartDecorOnly ~= false
+    end, function(v)
+        ST.SmartDecorOnly = (v == true)
     end)
 
     UI.createBoundDropdown(Tab, {

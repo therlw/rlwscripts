@@ -26,6 +26,7 @@ function SquishyStoreSystem.Init(ctx)
     local Store = {
         _liveDecorState = nil,
         _stockingUntil = 0,
+        _lastBasicClearAt = 0,
     }
 
     local BOX_NAMES = {
@@ -142,13 +143,17 @@ function SquishyStoreSystem.Init(ctx)
     local function hasUnlockedStockableBoxes()
         local M = Net.Mod
         if not M.MS_Types or not M.MS_Boxes or not M.LootboxItem then return false end
+        local ST = States.SquishyTrading
+        local filterActive = ST.AutoFilterStockBoxes == true
+        local selectedSet = filterActive and Utils.arrayToSet(ST.SelectedStockBoxes) or nil
         local locks = getBoxLocks()
         local count = M.MS_Boxes.Count and M.MS_Boxes.Count() or 5
         for idx = 1, count do
             local boxDef = M.MS_Boxes.Box(idx)
             if boxDef then
                 local isLocked = M.MS_Types.BoxLocked and M.MS_Types.BoxLocked(locks, idx)
-                if not isLocked then
+                local matchesFilter = (not filterActive) or (selectedSet[boxDef.Name] == true or selectedSet[boxDef.Id] == true)
+                if not isLocked and matchesFilter then
                     local okCnt, cnt = pcall(function()
                         return M.LootboxItem(boxDef.Id):CountAny()
                     end)
@@ -257,11 +262,14 @@ function SquishyStoreSystem.Init(ctx)
 
         local selectedSet = Utils.arrayToSet(ST.SelectedStockBoxes)
         local lockableFrom = M.MS_Types.LOCKABLE_FROM or 2
+        local boothBasicCount = 0
 
         for slotKey, entry in pairs(boothSave) do
             if M.MS_Types.SlotIndex(tostring(slotKey)) and type(entry) == "table" and type(entry.Id) == "string" then
                 local idx = M.MS_Boxes.Index and M.MS_Boxes.Index(entry.Id)
-                if type(idx) == "number" and idx >= lockableFrom then
+                if idx == 1 then
+                    boothBasicCount = boothBasicCount + 1
+                elseif type(idx) == "number" and idx >= lockableFrom then
                     local boxDef = M.MS_Boxes.Box(idx)
                     local wanted = boxDef and (selectedSet[boxDef.Name] == true or selectedSet[boxDef.Id] == true)
                     if not wanted then
@@ -276,6 +284,44 @@ function SquishyStoreSystem.Init(ctx)
                 end
             end
         end
+
+        -- Basic Box (idx 1) cannot be server-locked; pull it off the booth when not selected
+        -- and either Inv+Booth >= combine ratio OR booth is full with selected boxes waiting in bag.
+        if boothBasicCount > 0 then
+            local basicDef = M.MS_Boxes.Box(1)
+            local wantsBasicOnBooth = basicDef and (selectedSet[basicDef.Name] == true or selectedSet[basicDef.Id] == true)
+            if not wantsBasicOnBooth and next(selectedSet) ~= nil then
+                local invBasic = 0
+                if basicDef and M.LootboxItem then
+                    local okB, cB = pcall(function() return M.LootboxItem(basicDef.Id):CountAny() end)
+                    if okB and type(cB) == "number" then invBasic = cB end
+                end
+
+                local ratio1 = (M.Util_Combine and M.Util_Combine.Ratio and M.Util_Combine.Ratio(1)) or 5
+                local combineSet = Utils.arrayToSet(ST.SelectedCombineBoxes)
+                local combineBasic = ST.AutoCombineSelectedBoxes == true
+                    and basicDef ~= nil
+                    and (combineSet[basicDef.Name] == true or combineSet[basicDef.Id] == true)
+
+                local shouldCombineFlush = combineBasic and ratio1 >= 1 and (boothBasicCount + invBasic >= ratio1)
+                local shouldFreeFullBooth = Store.IsBoothFull()
+                    and (os.clock() - (Store._lastBasicClearAt or 0) >= 12)
+                    and hasUnlockedStockableBoxes()
+
+                if shouldCombineFlush or shouldFreeFullBooth then
+                    Cooldowns.LastLockCheckAt = os.clock()
+                    if shouldFreeFullBooth and not shouldCombineFlush then
+                        Store._lastBasicClearAt = os.clock()
+                    end
+                    local ok = Net.PlotInvoke(M.MS_Types.NET.UnstockBox, 1)
+                    if ok then
+                        ctx.Runtime.Status.Event = "Recalled box from booth: " .. tostring(basicDef and basicDef.Name or "Basic Box")
+                        return true
+                    end
+                end
+            end
+        end
+
         return false
     end
 
@@ -400,6 +446,7 @@ function SquishyStoreSystem.Init(ctx)
         local selectedSet = Utils.arrayToSet(ST.SelectedCombineBoxes)
         local maxCombIndex = (M.MS_Boxes.Count and M.MS_Boxes.Count() or 5) - 1
         local maxSets = M.Util_Combine.MAX_SETS or 1000
+        local didCombineAny = false
 
         for idx = 1, maxCombIndex do
             local boxDef = M.MS_Boxes.Box(idx)
@@ -421,18 +468,18 @@ function SquishyStoreSystem.Init(ctx)
                                     local arrived = walkIfLegit(machPos, 15, function()
                                         return not States.SquishyTrading.AutoCombineSelectedBoxes
                                     end)
-                                    if not arrived then return false end
+                                    if not arrived then return didCombineAny end
                                 end
 
                                 Cooldowns.LastCombineAt = os.clock()
                                 local ok, reason = Net.PlotInvoke(M.MS_Types.NET.CombineBoxes, item:GetUID(), sets)
                                 if ok then
+                                    didCombineAny = true
                                     ctx.Runtime.Telemetry.BoxesCombined = (ctx.Runtime.Telemetry.BoxesCombined or 0) + sets
                                     ctx.Runtime.Status.Event = string.format("Combined %dx %s (+%d)", sets * ratio, tostring(boxDef.Name), sets)
-                                    return true
+                                    task.wait(0.15)
                                 else
                                     Utils.debugLog("CombineBoxes", reason)
-                                    return false
                                 end
                             end
                         end
@@ -440,7 +487,7 @@ function SquishyStoreSystem.Init(ctx)
                 end
             end
         end
-        return false
+        return didCombineAny
     end
 
     --------------------------------------------------------------------
@@ -489,6 +536,30 @@ function SquishyStoreSystem.Init(ctx)
         return { Seed = seed, Offers = offers }
     end
 
+    local function getMinEffectivePlinthTier(plot)
+        local M = Net.Mod
+        if not plot or not M.MS_Decor then return 0, false end
+        if M.Util_Rarity and M.Util_Rarity.Maxed and M.Util_Rarity.Maxed(plot) == true then
+            return math.huge, true
+        end
+        local maxPlinths = (M.Util_Decor and M.Util_Decor.Count and M.Util_Decor.Count(plot)) or 4
+        local placed = (M.Util_Decor and M.Util_Decor.Placed and M.Util_Decor.Placed(plot)) or {}
+        local allTiers = {}
+        for slot = 1, maxPlinths do
+            local pid = placed[slot]
+            local piece = pid and M.MS_Decor.Piece and M.MS_Decor.Piece(pid)
+            table.insert(allTiers, (piece and piece.Tier) or 0)
+        end
+        for _, entry in ipairs(getOwnedDecorByTierDesc()) do
+            local addN = math.min(entry.count or 0, maxPlinths)
+            for _ = 1, addN do
+                table.insert(allTiers, entry.tier or 0)
+            end
+        end
+        table.sort(allTiers, function(a, b) return a > b end)
+        return allTiers[maxPlinths] or 0, false
+    end
+
     function Store.TryBuySelectedDecor()
         local ST = States.SquishyTrading
         if not ST.AutoBuySelectedDecor or not Net.IsInMysteryStore() then return false end
@@ -498,6 +569,13 @@ function SquishyStoreSystem.Init(ctx)
 
         local M = Net.Mod
         if not M.MS_Decor or not M.Util_Merchant then return false end
+
+        local minEffectiveTier = 0
+        if ST.SmartDecorOnly ~= false then
+            local effMin, isCapMaxed = getMinEffectivePlinthTier(Net.GetPlot())
+            if isCapMaxed then return false end
+            minEffectiveTier = effMin
+        end
 
         local state = Store._liveDecorState or syncDecorOffersFromGC() or buildFallbackDecorState()
         if not state or type(state.Offers) ~= "table" then return false end
@@ -521,7 +599,8 @@ function SquishyStoreSystem.Init(ctx)
 
             if slotNum and stock > 0 and piece and tierObj and type(rawPrice) == "number" then
                 local wants = selectedTiers[tierObj.Rarity] == true or selectedTiers[piece.Id] == true or selectedTiers[piece.DisplayName] == true
-                if wants and coins >= rawPrice then
+                local isUpgrade = (ST.SmartDecorOnly == false) or (piece.Tier > minEffectiveTier)
+                if wants and isUpgrade and coins >= rawPrice then
                     if piece.Tier > bestTier or (piece.Tier == bestTier and rawPrice < bestPrice) then
                         bestSlotNum = slotNum
                         bestTier = piece.Tier

@@ -71,12 +71,13 @@ function SquishyCoordinator.Init(ctx)
         local Store = ctx.SquishyStore
         if not Store then return end
 
-        -- 1. Sync stock lock policy & unlock selected boxes before stocking or combining
+        -- 1. Sync stock lock policy, recall filtered/excess Basic boxes & unlock selected boxes
         if Store.TrySyncStockLocks() then return end
         if Store.TryUnstockFiltered() then return end
         if Store.TryUnlockSelectedBoxes() then return end
 
-        -- 2. Upgrade store level (Squishy Area) & optimize decor / upgrades
+        -- 2. Combine BreakArea drops up the ladder BEFORE visiting StockPad, then ascend/stock
+        if Store.TryCombineSelectedBoxes() then return end
         if Store.TryBuyNextArea() then return end
         if Store.TryStockBooth() then
             Store.TryOpenSquishyGifts()
@@ -84,8 +85,7 @@ function SquishyCoordinator.Init(ctx)
             return
         end
 
-        -- 3. Box combining, Decor buying/placing, Store upgrades, Boosts & Gifts
-        if Store.TryCombineSelectedBoxes() then return end
+        -- 3. Decor buying/placing, Store upgrades, Boosts & Gifts
         if Store.TryBuySelectedDecor() then return end
         if Store.TryPlaceBestDecor() then return end
         if Store.TryBuySelectedUpgrades() then return end
@@ -185,10 +185,27 @@ function SquishyCoordinator.Init(ctx)
         local plot = Net.GetPlot()
         local curLevel = 1
         local totalBoxes = 0
+        local bagByIdx = { 0, 0, 0, 0, 0 }
+        local boothByIdx = { 0, 0, 0, 0, 0 }
+        local boothUsed = 0
 
         if plot and M.MS_Types and M.Util_Buttons then
             local okL, l = pcall(M.Util_Buttons.Level, plot:Save(M.MS_Types.VAR.Level))
             if okL and type(l) == "number" then curLevel = l end
+        end
+        if plot and M.MS_Types and M.MS_Boxes then
+            local boothSave = plot:Save(M.MS_Types.VAR.Booth)
+            if type(boothSave) == "table" then
+                for k, entry in pairs(boothSave) do
+                    if M.MS_Types.SlotIndex(tostring(k)) and type(entry) == "table" and type(entry.Id) == "string" then
+                        boothUsed = boothUsed + 1
+                        local idx = M.MS_Boxes.Index and M.MS_Boxes.Index(entry.Id)
+                        if type(idx) == "number" and idx >= 1 and idx <= 5 then
+                            boothByIdx[idx] = boothByIdx[idx] + 1
+                        end
+                    end
+                end
+            end
         end
         if M.MS_Boxes and M.LootboxItem then
             for i = 1, (M.MS_Boxes.Count and M.MS_Boxes.Count() or 5) do
@@ -196,6 +213,7 @@ function SquishyCoordinator.Init(ctx)
                 if def then
                     local okC, c = pcall(function() return M.LootboxItem(def.Id):CountAny() end)
                     if okC and type(c) == "number" then
+                        bagByIdx[i] = c
                         totalBoxes = totalBoxes + c
                     end
                 end
@@ -205,6 +223,39 @@ function SquishyCoordinator.Init(ctx)
         safeStat("SquishyLevel", UI.SquishyStatLevel, curLevel)
         safeStat("SquishyCoins", UI.SquishyStatCoins, math.floor(tonumber(Net.GetMysteryStoreCoins()) or 0))
         safeStat("SquishyBoxes", UI.SquishyStatBoxes, totalBoxes)
+
+        if UI.SquishyDetailText and UI.SquishyDetailText.Set then
+            local rarPct = 0
+            local decPct = 0
+            local bstPct = 0
+            if plot and M.Util_Rarity then
+                local okR, rp = pcall(M.Util_Rarity.Percent, plot)
+                if okR and type(rp) == "number" then rarPct = rp end
+                local okB, brk = pcall(M.Util_Rarity.Breakdown, plot)
+                if okB and type(brk) == "table" then
+                    decPct = brk.decor or 0
+                    bstPct = brk.boost or 0
+                end
+            end
+            local celebStr = "?"
+            if plot and M.Util_Schedule and M.Util_Schedule.OneIn then
+                local okO, oneIn = pcall(M.Util_Schedule.OneIn, plot, 5, "ordinary")
+                if okO and type(oneIn) == "number" and oneIn > 0 and oneIn < math.huge then
+                    celebStr = string.format("1/%.0f", oneIn)
+                end
+            end
+            local detailStr = string.format(
+                "Rarity: %d%% (%d%%+%d%%) | Celeb: %s | Stand: M%d/L%d/E%d/R%d/B%d (%d) | Çanta: M%d L%d E%d",
+                math.floor(rarPct + 0.5), math.floor(decPct + 0.5), math.floor(bstPct + 0.5),
+                celebStr,
+                boothByIdx[5], boothByIdx[4], boothByIdx[3], boothByIdx[2], boothByIdx[1], boothUsed,
+                bagByIdx[5], bagByIdx[4], bagByIdx[3]
+            )
+            if uiTextCache["SquishyDetail"] ~= detailStr then
+                uiTextCache["SquishyDetail"] = detailStr
+                pcall(function() UI.SquishyDetailText:Set(detailStr) end)
+            end
+        end
 
         local pairsToUpdate = {
             { "Event", UI.SquishyStatusText, ctx.Runtime.Status.Event },
