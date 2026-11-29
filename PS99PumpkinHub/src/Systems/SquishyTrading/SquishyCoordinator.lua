@@ -71,12 +71,14 @@ function SquishyCoordinator.Init(ctx)
         local Store = ctx.SquishyStore
         if not Store then return end
 
-        -- Keep filling the booth undisturbed during the brief active StockPad window
-        if Store.IsActivelyStocking and Store.IsActivelyStocking() then
+        -- Pause BreakArea farming while combining+stocking selected boxes cleanly onto open booth slots
+        local activelyStocking = Store.IsActivelyStocking and Store.IsActivelyStocking()
+        local shouldPauseFarm = activelyStocking or (Store.ShouldPauseFarmForStock and Store.ShouldPauseFarmForStock())
+        ctx.Runtime._pauseBreakFarmingForStock = (shouldPauseFarm == true)
+        if activelyStocking then
             Store.TryStockBooth()
             return
         end
-        ctx.Runtime._pauseBreakFarmingForStock = false
 
         -- 1. Sync stock lock policy, combine bag stacks first, recall filtered/excess booth boxes & unlock
         if Store.TrySyncStockLocks() then return end

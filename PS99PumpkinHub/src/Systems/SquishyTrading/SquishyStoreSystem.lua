@@ -221,12 +221,43 @@ function SquishyStoreSystem.Init(ctx)
         return true
     end
 
+    local function isBasicExcludedFromBooth(ST)
+        local M = Net.Mod
+        local basicDef = M.MS_Boxes and M.MS_Boxes.Box and M.MS_Boxes.Box(1)
+        local stockSet = Utils.arrayToSet(ST.SelectedStockBoxes)
+        if not basicDef or next(stockSet) == nil then return false end
+        return stockSet[basicDef.Name] ~= true and stockSet[basicDef.Id] ~= true
+    end
+
     function Store.IsActivelyStocking()
         return States.SquishyTrading.AutoStockBooth == true
             and os.clock() < (Store._stockingUntil or 0)
             and Store.IsOnStockPad()
             and not Store.IsBoothFull()
             and hasUnlockedStockableBoxes()
+    end
+
+    function Store.ShouldPauseFarmForStock()
+        local ST = States.SquishyTrading
+        if not ST.AutoStockBooth or not ST.AutoFilterStockBoxes or not Net.IsInMysteryStore() then
+            Store._stockPauseStartedAt = nil
+            return false
+        end
+        if Store.IsBoothFull() or not isBasicExcludedFromBooth(ST) or not hasUnlockedStockableBoxes() then
+            Store._stockPauseStartedAt = nil
+            return false
+        end
+        local now = os.clock()
+        if now < (Store._stockPauseCooldownUntil or 0) then
+            return false
+        end
+        Store._stockPauseStartedAt = Store._stockPauseStartedAt or now
+        if now - Store._stockPauseStartedAt > 10.0 then
+            Store._stockPauseStartedAt = nil
+            Store._stockPauseCooldownUntil = now + 3.0
+            return false
+        end
+        return true
     end
 
     --------------------------------------------------------------------
@@ -419,13 +450,7 @@ function SquishyStoreSystem.Init(ctx)
 
         -- Pause BreakArea tapping/pets during the brief StockPad fill when Basic Box isn't selected,
         -- otherwise fast chest drops keep refilling Box 1 before StockPad reaches Mythical Box.
-        local pauseForCleanStock = false
-        if ST.AutoFilterStockBoxes then
-            local stockSet = Utils.arrayToSet(ST.SelectedStockBoxes)
-            local basicDef = M.MS_Boxes and M.MS_Boxes.Box and M.MS_Boxes.Box(1)
-            local wantsBasic = basicDef and (stockSet[basicDef.Name] == true or stockSet[basicDef.Id] == true)
-            pauseForCleanStock = (not wantsBasic) and next(stockSet) ~= nil
-        end
+        local pauseForCleanStock = ST.AutoFilterStockBoxes == true and isBasicExcludedFromBooth(ST)
 
         Cooldowns.LastStockCheckAt = os.clock()
         if not Store.IsOnStockPad() then
