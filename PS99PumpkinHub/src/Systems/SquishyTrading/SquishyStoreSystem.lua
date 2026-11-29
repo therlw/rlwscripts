@@ -205,9 +205,10 @@ function SquishyStoreSystem.Init(ctx)
         return padPos and (padPos + Vector3.new(0, 0, 14)) or nil
     end
 
-    -- Step off StockPad before unstocking/combining so the server pad doesn't restock recalled boxes back onto the booth.
+    -- Step off StockPad and resume break farming once stocking finishes or filter cleanup is needed.
     local function ensureOffStockPad()
         Store._stockingUntil = 0
+        ctx.Runtime._pauseBreakFarmingForStock = false
         if not Store.IsOnStockPad() then return false end
         local exitPos = resolveBreakAreaLandingPos()
         if not exitPos then return false end
@@ -218,6 +219,14 @@ function SquishyStoreSystem.Init(ctx)
             return not Net.IsInMysteryStore()
         end)
         return true
+    end
+
+    function Store.IsActivelyStocking()
+        return States.SquishyTrading.AutoStockBooth == true
+            and os.clock() < (Store._stockingUntil or 0)
+            and Store.IsOnStockPad()
+            and not Store.IsBoothFull()
+            and hasUnlockedStockableBoxes()
     end
 
     --------------------------------------------------------------------
@@ -376,6 +385,10 @@ function SquishyStoreSystem.Init(ctx)
     function Store.TryStockBooth()
         local ST = States.SquishyTrading
         if not ST.AutoStockBooth or not Net.IsInMysteryStore() then return false end
+        if Store.IsActivelyStocking() then
+            ctx.Runtime.Status.Event = "Stocking Squishy Booth..."
+            return true
+        end
         if ST.AutoFilterStockBoxes then
             if Store.TrySyncStockLocks() then return true end
             if Store.TryUnstockFiltered() then return true end
@@ -404,20 +417,39 @@ function SquishyStoreSystem.Init(ctx)
         local padPos = Utils.getInstancePos(stockPad)
         if not padPos then return false end
 
+        -- Pause BreakArea tapping/pets during the brief StockPad fill when Basic Box isn't selected,
+        -- otherwise fast chest drops keep refilling Box 1 before StockPad reaches Mythical Box.
+        local pauseForCleanStock = false
+        if ST.AutoFilterStockBoxes then
+            local stockSet = Utils.arrayToSet(ST.SelectedStockBoxes)
+            local basicDef = M.MS_Boxes and M.MS_Boxes.Box and M.MS_Boxes.Box(1)
+            local wantsBasic = basicDef and (stockSet[basicDef.Name] == true or stockSet[basicDef.Id] == true)
+            pauseForCleanStock = (not wantsBasic) and next(stockSet) ~= nil
+        end
+
         Cooldowns.LastStockCheckAt = os.clock()
         if not Store.IsOnStockPad() then
+            if pauseForCleanStock then
+                ctx.Runtime._pauseBreakFarmingForStock = true
+            end
             local arrived = moveNearTarget(padPos, 2.2, 2.2, function()
                 return not States.SquishyTrading.AutoStockBooth
             end)
             if arrived then
-                Store._stockingUntil = os.clock() + 1.8
+                Store._stockingUntil = os.clock() + (pauseForCleanStock and 3.6 or 1.8)
                 ctx.Runtime.Status.Event = "Stocking Squishy Booth..."
                 return true
             end
+            ctx.Runtime._pauseBreakFarmingForStock = false
             return false
         end
 
-        Store._stockingUntil = os.clock() + 1.2
+        if pauseForCleanStock then
+            ctx.Runtime._pauseBreakFarmingForStock = true
+        end
+        if os.clock() >= (Store._stockingUntil or 0) then
+            Store._stockingUntil = os.clock() + (pauseForCleanStock and 2.5 or 1.2)
+        end
         ctx.Runtime.Status.Event = "Stocking Squishy Booth..."
         return true
     end

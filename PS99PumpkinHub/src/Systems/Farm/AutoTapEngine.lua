@@ -161,8 +161,10 @@ function AutoTapEngine.Init(ctx)
     end
 
     function Engine.Step()
-        if not States.Farm.AutoTap then
-            ctx.Runtime.Status.Farm = "Auto Tap off"
+        if not States.Farm.AutoTap or ctx.Runtime._pauseBreakFarmingForStock then
+            if not States.Farm.AutoTap then
+                ctx.Runtime.Status.Farm = "Auto Tap off"
+            end
             Engine._cachedTargetUid = nil
             return
         end
