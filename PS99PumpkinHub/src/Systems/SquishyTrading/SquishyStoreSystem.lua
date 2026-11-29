@@ -247,6 +247,29 @@ function SquishyStoreSystem.Init(ctx)
         return syncBoxLocksBySelection(ST.SelectedStockBoxes, true)
     end
 
+    local function getBasicCombineInfo(ST)
+        local M = Net.Mod
+        local basicDef = M.MS_Boxes and M.MS_Boxes.Box and M.MS_Boxes.Box(1)
+        local stockSet = Utils.arrayToSet(ST.SelectedStockBoxes)
+        if not basicDef or next(stockSet) == nil then return nil end
+        if stockSet[basicDef.Name] == true or stockSet[basicDef.Id] == true then return nil end
+
+        local combineSet = Utils.arrayToSet(ST.SelectedCombineBoxes)
+        local combineBasic = ST.AutoCombineSelectedBoxes == true
+            and (combineSet[basicDef.Name] == true or combineSet[basicDef.Id] == true)
+        if not combineBasic then return nil end
+
+        local ratio1 = (M.Util_Combine and M.Util_Combine.Ratio and M.Util_Combine.Ratio(1)) or 5
+        if ratio1 < 1 then return nil end
+
+        local invBasic = 0
+        if M.LootboxItem then
+            local okB, cB = pcall(function() return M.LootboxItem(basicDef.Id):CountAny() end)
+            if okB and type(cB) == "number" then invBasic = cB end
+        end
+        return basicDef, ratio1, invBasic
+    end
+
     local function findUnstockCandidate()
         local ST = States.SquishyTrading
         local M = Net.Mod
@@ -277,25 +300,10 @@ function SquishyStoreSystem.Init(ctx)
 
         -- Basic Box (idx 1) cannot be server-locked; only recall when Inv+Booth >= combine ratio.
         -- Shoppers (tier 1) clear < ratio1 remainders faster than oscillating Bag <-> StockPad.
-        if boothBasicCount > 0 and next(selectedSet) ~= nil then
-            local basicDef = M.MS_Boxes.Box(1)
-            local wantsBasicOnBooth = basicDef and (selectedSet[basicDef.Name] == true or selectedSet[basicDef.Id] == true)
-            if not wantsBasicOnBooth then
-                local ratio1 = (M.Util_Combine and M.Util_Combine.Ratio and M.Util_Combine.Ratio(1)) or 5
-                local combineSet = Utils.arrayToSet(ST.SelectedCombineBoxes)
-                local combineBasic = ST.AutoCombineSelectedBoxes == true
-                    and basicDef ~= nil
-                    and (combineSet[basicDef.Name] == true or combineSet[basicDef.Id] == true)
-                if combineBasic and ratio1 >= 1 then
-                    local invBasic = 0
-                    if M.LootboxItem then
-                        local okB, cB = pcall(function() return M.LootboxItem(basicDef.Id):CountAny() end)
-                        if okB and type(cB) == "number" then invBasic = cB end
-                    end
-                    if invBasic < ratio1 and (boothBasicCount + invBasic >= ratio1) then
-                        return 1, basicDef
-                    end
-                end
+        if boothBasicCount > 0 then
+            local basicDef, ratio1, invBasic = getBasicCombineInfo(ST)
+            if basicDef and invBasic < ratio1 and (boothBasicCount + invBasic >= ratio1) then
+                return 1, basicDef
             end
         end
 
@@ -333,7 +341,12 @@ function SquishyStoreSystem.Init(ctx)
         if ST.AutoFilterStockBoxes then
             if Store.TrySyncStockLocks() then return true end
             if Store.TryUnstockFiltered() then return true end
-            if findPendingLockAction(ST.SelectedStockBoxes, true) ~= nil or (ST.AutoUnstockFiltered and findUnstockCandidate() ~= nil) then
+            local basicDef, ratio1, invBasic = getBasicCombineInfo(ST)
+            if findPendingLockAction(ST.SelectedStockBoxes, true) ~= nil
+                or (ST.AutoUnstockFiltered and findUnstockCandidate() ~= nil)
+                or (basicDef ~= nil and invBasic >= ratio1)
+            then
+                Store._stockingUntil = 0
                 return true
             end
         end
