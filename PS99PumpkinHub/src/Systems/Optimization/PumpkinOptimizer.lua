@@ -1099,6 +1099,7 @@ function PumpkinOptimizer.Init(ctx)
     end
 
     local SUPPRESSED_MACHINE_SCREENS = {
+        LoginStreak = true,
         Merchant = true,
         MysteryStoreDecorMerchant = true,
         MysteryStoreCombineMachine = true,
