@@ -1230,8 +1230,16 @@ function PumpkinOptimizer.Init(ctx)
             end
         end
 
-        -- 3. Guard PlayerGui._MACHINES ScreenGuis as a final safety net
+        -- 3. Guard PlayerGui._MACHINES ScreenGuis & top-level suppressed screens (e.g. LoginStreak)
         local pg = ctx.Roblox.PlayerGui
+        if pg then
+            suppressMachineScreenGui(pg:FindFirstChild("LoginStreak"))
+            table.insert(Optimizer._machGuiConns, Lifecycle.TrackConnection(pg.ChildAdded:Connect(function(child)
+                if child.Name == "LoginStreak" then
+                    suppressMachineScreenGui(child)
+                end
+            end)))
+        end
         local machinesFolder = pg and pg:FindFirstChild("_MACHINES")
         if machinesFolder then
             for _, child in ipairs(machinesFolder:GetChildren()) do
