@@ -297,7 +297,7 @@ function SquishyCoordinator.Init(ctx)
         end, Coordinator.StepOnce)
 
         Lifecycle.SpawnLoop("UIStatusRefresher", function()
-            return 0.6
+            return 1.5
         end, Coordinator.UpdateStatusUI)
     end
 
