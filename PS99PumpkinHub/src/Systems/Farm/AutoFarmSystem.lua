@@ -237,8 +237,8 @@ function AutoFarmSystem.Init(ctx)
         end
 
         local now = os.clock()
-        if now - FarmSys._lastFastFarmAt < 0.22 then return end
-        if not FarmSys._fastFarmDirty and (now - FarmSys._lastFastWatchdogAt) < 0.50 then return end
+        if now - FarmSys._lastFastFarmAt < 0.12 then return end
+        if not FarmSys._fastFarmDirty and (now - FarmSys._lastFastWatchdogAt) < 0.30 then return end
         FarmSys._lastFastFarmAt = now
         FarmSys._lastFastWatchdogAt = now
         FarmSys._fastFarmDirty = false

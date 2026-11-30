@@ -15,63 +15,6 @@ function OptimizationTab.Init(ctx)
     })
     UI.OptimizationTab = Tab
 
-    Tab:CreateSection({ name = "Ultra CPU & Çoklu Hesap Tasarrufu" })
-
-    UI.createBoundToggle(Tab, {
-        name = "Ultra CPU Tasarruf Modu (Sadece Event)",
-        flag = "OptUltraCpuMode",
-        value = Opt.UltraCpuMode,
-        description = "Event dışı harita, 300+ gereksiz LocalScript, 85+ RenderStepped/Heartbeat bağlantısı, diğer oyuncular ve gereksiz GUI'leri kapatır (~%60+ CPU tasarrufu)",
-    }, function()
-        return Opt.UltraCpuMode
-    end, function(v)
-        Opt.UltraCpuMode = (v == true)
-    end, function(v)
-        if ctx.Optimizer and ctx.Optimizer.SetUltraCpuMode then
-            ctx.Optimizer.SetUltraCpuMode(v == true)
-        end
-    end)
-
-    UI.createBoundToggle(Tab, {
-        name = "3D Render Kapat (Siyah Ekran / Min CPU)",
-        flag = "OptDisable3DRendering",
-        value = Opt.Disable3DRendering,
-        description = "3D dünya çizimini tamamen kapatır; Hub arayüzü ve tüm farm/event işlemleri çalışmaya devam eder",
-    }, function()
-        return Opt.Disable3DRendering
-    end, function(v)
-        Opt.Disable3DRendering = (v == true)
-    end, function(v)
-        if ctx.Optimizer and ctx.Optimizer.SetDisable3DRendering then
-            ctx.Optimizer.SetDisable3DRendering(v == true)
-        end
-    end)
-
-    UI.createBoundDropdown(Tab, {
-        name = "FPS Limiti (CPU Tasarrufu)",
-        flag = "OptFpsCap",
-        options = { "0", "10", "8", "6", "5", "3" },
-        labels = {
-            ["0"] = "Kapalı (Oyun Varsayılanı)",
-            ["10"] = "10 FPS (Dengeli Çoklu Hesap)",
-            ["8"] = "8 FPS (Düşük CPU)",
-            ["6"] = "6 FPS (Çok Düşük CPU)",
-            ["5"] = "5 FPS (Ultra Tasarruf — Önerilen)",
-            ["3"] = "3 FPS (Ekstrem Tasarruf)",
-        },
-        value = tostring(Opt.FpsCap or 0),
-        description = "setfpscap ile kare hızını düşürerek çoklu hesaplarda CPU yükünü ciddi oranda azaltır",
-    }, function()
-        return tostring(Opt.FpsCap or 0)
-    end, function(v)
-        Opt.FpsCap = tonumber(v) or 0
-    end, function(v)
-        if ctx.Optimizer and ctx.Optimizer.SetFpsCap then
-            ctx.Optimizer.SetFpsCap(tonumber(v) or 0)
-        end
-    end)
-
-    Tab:CreateDivider()
     Tab:CreateSection({ name = "Performans & Bellek Tasarrufu" })
 
     UI.OptOptimizeSTToggle = UI.createBoundToggle(Tab, {

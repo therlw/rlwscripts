@@ -202,9 +202,6 @@ function Context.New(opts)
 
         Optimization = {
             OptimizeSquishyTrading = false,
-            UltraCpuMode = false,
-            Disable3DRendering = false,
-            FpsCap = 0,
             DisableBreakablesModel = false,
             DisablePetsRendering = false,
             DisableConfettiRendering = false,
