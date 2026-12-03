@@ -405,6 +405,20 @@ local function travelToIsland(targetIsland)
         task.wait(0.12)
     end
 
+    local deadlineArrival = os.clock() + 4.5
+    while Alive and os.clock() < deadlineArrival do
+        local _, hCheck = getCharacterParts()
+        if hCheck and not hCheck.Anchored then
+            break
+        end
+        if hCheck then
+            pcall(function()
+                LocalPlayer:RequestStreamAroundAsync(hCheck.Position, 1.5)
+            end)
+        end
+        task.wait(0.12)
+    end
+
     -- Fallback: sunucu dünya/adayla eşleştiyse ama Streaming/CFrame geciktiyse güvenli iniş
     local dFinal = getData()
     local _, hFinal, humFinal = getCharacterParts()
@@ -412,10 +426,19 @@ local function travelToIsland(targetIsland)
         if not isPhysicallyNearIsland(apiIsland, hFinal.Position) then
             local fb = getFallbackIslandCenter(apiIsland)
             if fb then
+                pcall(function()
+                    LocalPlayer:RequestStreamAroundAsync(fb, 2)
+                end)
                 if humFinal then humFinal.Sit = false end
+                if hFinal.Anchored then hFinal.Anchored = false end
                 hFinal.AssemblyLinearVelocity = Vector3.zero
-                hFinal.CFrame = CFrame.new(fb)
-                task.wait(0.25)
+                local chFinal = LocalPlayer.Character
+                if chFinal then
+                    chFinal:PivotTo(CFrame.new(fb))
+                else
+                    hFinal.CFrame = CFrame.new(fb)
+                end
+                task.wait(0.3)
             end
         end
         return true
@@ -424,39 +447,116 @@ local function travelToIsland(targetIsland)
     return true
 end
 
--- Raycast ile Güvenli Yerleştirme
-local function findGroundYNear(spot, maxDeltaY)
+local function waitForCharacterUnanchored(maxWaitSec)
+    local deadline = os.clock() + (maxWaitSec or 4.0)
+    while Alive and os.clock() < deadline do
+        local _, h = getCharacterParts()
+        if h and not h.Anchored then
+            return true
+        end
+        if h then
+            pcall(function()
+                LocalPlayer:RequestStreamAroundAsync(h.Position, 1.5)
+            end)
+        end
+        task.wait(0.1)
+    end
+    local _, h = getCharacterParts()
+    if h and h.Anchored then
+        h.Anchored = false
+    end
+    return true
+end
+
+-- Raycast ile Güvenli ve Dikkatli Yerleştirme (DigHeight = 9 içinde kalır, CanCollide=false çarpmaz)
+local function findGroundYNear(spot, hrp, hum)
+    local standOffset = 3.0
+    if hum and hrp then
+        standOffset = math.clamp((hum.HipHeight or 2.0) + (hrp.Size.Y * 0.5), 2.2, 4.2)
+    end
+
     local params = RaycastParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
+    params.RespectCanCollide = true
     local exclude = {}
-    if LocalPlayer.Character then
-        table.insert(exclude, LocalPlayer.Character)
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr.Character then
+            table.insert(exclude, plr.Character)
+        end
+    end
+    for _, ignoreName in ipairs({
+        "TreasureMarker", "TreasureFx", "PetInstances", "Pets",
+        "GoldPets", "RainbowPets", "DiamondPets", "HighlightedPets",
+        "SelectedPets", "Effects", "Vfx", "Zones", "Eggs",
+    }) do
+        local inst = Workspace:FindFirstChild(ignoreName)
+        if inst then
+            table.insert(exclude, inst)
+        end
     end
     params.FilterDescendantsInstances = exclude
 
-    local origin = Vector3.new(spot.X, spot.Y + 18, spot.Z)
-    local hit = Workspace:Raycast(origin, Vector3.new(0, -45, 0), params)
-    if hit and hit.Position then
-        if math.abs(hit.Position.Y - spot.Y) <= (maxDeltaY or 7) then
-            return hit.Position.Y + 3.0
-        end
+    -- Önce X'e yakın yükseklikten tara ki üstteki ağaç/kaya/mantar çatısına çıkmasın
+    local nearOrigin = Vector3.new(spot.X, spot.Y + 5.0, spot.Z)
+    local hit = Workspace:Raycast(nearOrigin, Vector3.new(0, -14, 0), params)
+    if not hit then
+        local wideOrigin = Vector3.new(spot.X, spot.Y + 14, spot.Z)
+        hit = Workspace:Raycast(wideOrigin, Vector3.new(0, -34, 0), params)
     end
-    return spot.Y + 3.0
+
+    local candY
+    if hit and hit.Position then
+        candY = hit.Position.Y + standOffset
+    else
+        candY = spot.Y + standOffset
+    end
+
+    -- Hem silindirik menzil (DigHeight = 9) hem 3D mesafe (<= 7) içinde kalmayı garanti et
+    return math.clamp(candY, spot.Y - 4.5, spot.Y + 5.0)
 end
 
-local function teleportToSpot(spot)
+local function teleportToSpot(spot, offsetVec, forceExactY)
     local char, hrp, hum = getCharacterParts()
     if not char or not hrp or not hum then
         return false
     end
+
+    local dest = offsetVec and (spot + offsetVec) or spot
+    pcall(function()
+        LocalPlayer:RequestStreamAroundAsync(dest, 2.5)
+    end)
+    waitForCharacterUnanchored(4.0)
+
+    char, hrp, hum = getCharacterParts()
+    if not char or not hrp or not hum then
+        return false
+    end
+
     hum.Sit = false
+    hum.PlatformStand = false
+    if hrp.Anchored then
+        hrp.Anchored = false
+    end
     pcall(function()
         hum:ChangeState(Enum.HumanoidStateType.GettingUp)
     end)
-    local targetY = findGroundYNear(spot, 6.5)
+
+    local targetY = forceExactY and (spot.Y + 2.5) or findGroundYNear(dest, hrp, hum)
     hrp.AssemblyLinearVelocity = Vector3.zero
     hrp.AssemblyAngularVelocity = Vector3.zero
-    hrp.CFrame = CFrame.new(spot.X, targetY, spot.Z)
+    char:PivotTo(CFrame.new(dest.X, targetY, dest.Z))
+
+    -- Fiziği ve sunucu pozisyon replikasyonunu uyandırmak için küçük adım + bekleme
+    pcall(function()
+        hum:Move(Vector3.new(0, 0, -0.05), false)
+    end)
+    RunService.Heartbeat:Wait()
+    task.wait(0.08)
+    pcall(function()
+        hum:Move(Vector3.zero, false)
+    end)
+    hrp.AssemblyLinearVelocity = Vector3.zero
+    task.wait(0.3)
     return true
 end
 
@@ -723,6 +823,20 @@ local function runSerializedTask(taskFn)
     return r1, r2
 end
 
+local function isSpotRangeError(errMsg)
+    if type(errMsg) ~= "string" then
+        return false
+    end
+    local lower = string.lower(errMsg)
+    return errMsg == "NotNearSpot"
+        or errMsg == "TooFar"
+        or lower:find("walk up", 1, true) ~= nil
+        or lower:find("to the x", 1, true) ~= nil
+        or lower:find("to x to dig", 1, true) ~= nil
+        or lower:find("spot", 1, true) ~= nil
+        or lower:find("closer", 1, true) ~= nil
+end
+
 local function runOneTreasureMapCycle(allowAutoUseMap)
     local data = getData()
     local okUnlock, lockReason = isTreasureUnlocked(data)
@@ -776,8 +890,9 @@ local function runOneTreasureMapCycle(allowAutoUseMap)
         return false, trErr or "Ada seyahati başarısız"
     end
 
-    -- Ada zemininin stream olması için kısa bekleme
-    task.wait(0.3)
+    -- Ada zemininin ve TeleportArrival kontrolünün tamamen yerleşmesini bekle
+    waitForCharacterUnanchored(4.0)
+    task.wait(0.25)
 
     -- MapMoved kontrolü ile güncel spotu al
     data = getData()
@@ -788,60 +903,107 @@ local function runOneTreasureMapCycle(allowAutoUseMap)
     targetIsland = th.Island
     spot = TreasureHuntConfig.SpotOf(th)
 
-    teleportToSpot(spot)
-    task.wait(0.2)
+    local offsets = { nil, Vector3.new(1.5, 0, 0), Vector3.new(-1.5, 0, 1.5) }
+    local lastDigErr = "Unknown"
 
-    local _, hrp = getCharacterParts()
-    if hrp and not inTreasureRange(spot, hrp.Position) then
-        teleportToSpot(spot)
-        task.wait(0.15)
-    end
-
-    State.BusyTask = string.format("Kazılıyor: %s (x%d Loot)", targetIsland, mapCount)
-
-    local anchoredSpot = spot
-    local function keepNearX()
-        local _, h, hum = getCharacterParts()
-        if not h then
-            return
+    for attempt = 1, 3 do
+        if not Alive then
+            return false, "Stopped"
         end
-        local currentData = getData()
-        local curTh = currentData and currentData.TreasureHunt
-        if curTh and TreasureHuntConfig.HasMap(curTh) then
-            local newSpot = TreasureHuntConfig.SpotOf(curTh)
-            if newSpot and (newSpot - anchoredSpot).Magnitude > 1 then
-                anchoredSpot = newSpot
+
+        data = getData()
+        th = data and data.TreasureHunt
+        if not TreasureHuntConfig.HasMap(th) then
+            return false, "Harita kayboldu"
+        end
+        if th.Island ~= targetIsland then
+            targetIsland = th.Island
+            local okTr2, trErr2 = travelToIsland(targetIsland)
+            if not okTr2 then
+                return false, trErr2 or "Ada seyahati başarısız"
+            end
+            waitForCharacterUnanchored(4.0)
+        end
+        spot = TreasureHuntConfig.SpotOf(th)
+        mapCount = TreasureHuntConfig.CountOf(th)
+
+        teleportToSpot(spot, offsets[attempt], attempt == 2)
+
+        local _, hrp, hum = getCharacterParts()
+        if hrp and not inTreasureRange(spot, hrp.Position) then
+            teleportToSpot(spot, nil, true)
+        end
+        if hum then
+            pcall(function()
+                hum:MoveTo(spot)
+            end)
+            task.wait(0.25)
+        end
+        local spotAttrDeadline = os.clock() + 0.5
+        while Alive and os.clock() < spotAttrDeadline do
+            if LocalPlayer:GetAttribute("AtTreasureSpot") == true then
+                break
+            end
+            task.wait(0.05)
+        end
+
+        State.BusyTask = string.format("Kazılıyor: %s (x%d Loot)", targetIsland, mapCount)
+
+        local anchoredSpot = spot
+        local function keepNearX()
+            local _, h, humKeep = getCharacterParts()
+            if not h then
+                return
+            end
+            local currentData = getData()
+            local curTh = currentData and currentData.TreasureHunt
+            if curTh and TreasureHuntConfig.HasMap(curTh) then
+                local newSpot = TreasureHuntConfig.SpotOf(curTh)
+                if newSpot and (newSpot - anchoredSpot).Magnitude > 1 then
+                    anchoredSpot = newSpot
+                end
+            end
+            if State.AnchorWhileDigging then
+                h.AssemblyLinearVelocity = Vector3.zero
+                h.AssemblyAngularVelocity = Vector3.zero
+            end
+            if not inTreasureRange(anchoredSpot, h.Position) then
+                if humKeep then humKeep.Sit = false end
+                teleportToSpot(anchoredSpot, nil)
             end
         end
-        if State.AnchorWhileDigging then
-            h.AssemblyLinearVelocity = Vector3.zero
-            h.AssemblyAngularVelocity = Vector3.zero
+
+        local okDig, digResult = playDigMinigame("TreasureHuntService", keepNearX, function()
+            return not Alive
+        end)
+
+        if okDig and type(digResult) == "table" then
+            local rwText = formatRewards(digResult.Rewards)
+            State.Stats.ChestsDug += 1
+            State.Stats.MapsSpent += mapCount
+            State.Stats.LastReward = rwText
+            logLine(string.format("Sandık açıldı! (%s · x%d) -> %s", targetIsland, mapCount, rwText))
+            notify("Hazine Çıktı! (" .. targetIsland .. ")", rwText)
+            return true, rwText
         end
-        if not inTreasureRange(anchoredSpot, h.Position) then
-            if hum then hum.Sit = false end
-            teleportToSpot(anchoredSpot)
+
+        lastDigErr = tostring(digResult)
+        if isSpotRangeError(digResult) then
+            local _, hDiag = getCharacterParts()
+            local dx = hDiag and (hDiag.Position.X - spot.X) or 999
+            local dz = hDiag and (hDiag.Position.Z - spot.Z) or 999
+            local dXZ = math.sqrt(dx * dx + dz * dz)
+            local dY = hDiag and math.abs(hDiag.Position.Y - spot.Y) or 999
+            logLine(string.format("X menzil senkronu (%d/3): %s | dXZ=%.1f dY=%.1f Anch=%s AtX=%s",
+                attempt, lastDigErr, dXZ, dY,
+                tostring(hDiag and hDiag.Anchored), tostring(LocalPlayer:GetAttribute("AtTreasureSpot"))))
+            task.wait(0.35)
+        else
+            return false, lastDigErr
         end
     end
 
-    local okDig, digResult = playDigMinigame("TreasureHuntService", keepNearX, function()
-        return not Alive
-    end)
-
-    if okDig and type(digResult) == "table" then
-        local rwText = formatRewards(digResult.Rewards)
-        State.Stats.ChestsDug += 1
-        State.Stats.MapsSpent += mapCount
-        State.Stats.LastReward = rwText
-        logLine(string.format("Sandık açıldı! (%s · x%d) -> %s", targetIsland, mapCount, rwText))
-        notify("Hazine Çıktı! (" .. targetIsland .. ")", rwText)
-        return true, rwText
-    end
-
-    if digResult == "NotNearSpot" or digResult == "TooFar" then
-        teleportToSpot(anchoredSpot)
-        task.wait(0.2)
-    end
-    return false, tostring(digResult)
+    return false, lastDigErr
 end
 
 -- Görev 2: Tek Döngü Pirate Vault Açma
@@ -901,16 +1063,21 @@ local function runOnePirateVaultCycle(ignoreMinThreshold)
         return false, "Pirate Vault kilidi (TreasureVault) Workspace'de bulunamadı"
     end
 
-    local _, hrp, hum = getCharacterParts()
-    if not hrp then
+    local ch, hrp, hum = getCharacterParts()
+    if not ch or not hrp then
         return false, "Karakter bulunamadı"
     end
 
+    waitForCharacterUnanchored(4.0)
     if not PirateVaultConfig.InRange(hrp.Position, 12) then
+        pcall(function()
+            LocalPlayer:RequestStreamAroundAsync(lockPos, 2.5)
+        end)
         if hum then hum.Sit = false end
+        if hrp.Anchored then hrp.Anchored = false end
         hrp.AssemblyLinearVelocity = Vector3.zero
-        hrp.CFrame = CFrame.new(lockPos + Vector3.new(0, 3, 4))
-        task.wait(0.2)
+        ch:PivotTo(CFrame.new(lockPos + Vector3.new(0, 3, 4)))
+        task.wait(0.35)
     end
 
     State.BusyTask = string.format("Pirate Vault açılıyor (x%d Key)...", openAmt)
@@ -984,11 +1151,16 @@ local function ensureAtAutumnDigsite()
         return false, "Karakter yok"
     end
 
+    waitForCharacterUnanchored(4.0)
     if DigWorld and type(DigWorld.Contains) == "function" and not DigWorld.Contains(digZone, char) then
+        pcall(function()
+            LocalPlayer:RequestStreamAroundAsync(digZone.Position, 2.5)
+        end)
         if hum then hum.Sit = false end
+        if hrp.Anchored then hrp.Anchored = false end
         hrp.AssemblyLinearVelocity = Vector3.zero
-        hrp.CFrame = digZone.CFrame * CFrame.new(0, 3, 0)
-        task.wait(0.2)
+        char:PivotTo(digZone.CFrame * CFrame.new(0, 3, 0))
+        task.wait(0.35)
     end
 
     return true, digZone
