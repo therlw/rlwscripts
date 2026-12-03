@@ -322,7 +322,7 @@ local function isPhysicallyNearIsland(islandName, pos)
     return true
 end
 
-local function travelToIsland(targetIsland)
+local function travelToIsland(targetIsland, forceTravel)
     if not Alive or not targetIsland or targetIsland == "" then
         return false, "Geçersiz ada"
     end
@@ -343,8 +343,8 @@ local function travelToIsland(targetIsland)
     local targetWorld = wantRift and "TimeRift" or "Main"
     local apiIsland = (targetIsland == "World 2 Spawn") and "Spawn" or targetIsland
 
-    -- Zaten doğru dünya, ada ve fiziksel bölgedeysek bekleme yapma
-    if curWorld == targetWorld and curIsland == apiIsland and hrp and isPhysicallyNearIsland(apiIsland, hrp.Position) then
+    -- Zaten doğru dünya, ada ve fiziksel bölgedeysek bekleme yapma (forceTravel istenmediyse)
+    if not forceTravel and curWorld == targetWorld and curIsland == apiIsland and hrp and isPhysicallyNearIsland(apiIsland, hrp.Position) then
         return true
     end
 
@@ -515,6 +515,55 @@ local function findGroundYNear(spot, hrp, hum)
     return math.clamp(candY, spot.Y - 4.5, spot.Y + 5.0)
 end
 
+local function stepMoveToPoint(targetPos)
+    local char, hrp, hum = getCharacterParts()
+    if not char or not hrp or not hum then
+        return false
+    end
+
+    local startPos = hrp.Position
+    local totalDist = (targetPos - startPos).Magnitude
+    -- Farklı dünyalar arası yanlışlıkla adım atmayı önle
+    if totalDist > 1800 then
+        return false
+    end
+
+    -- Sunucunun ~180 stud üzeri tek-frame anti-teleport kilidini tetiklememek için 42 stud adımlarla ilerle
+    local stepLen = 42
+    local nSteps = math.max(1, math.ceil(totalDist / stepLen))
+    for i = 1, nSteps do
+        if not Alive then
+            return false
+        end
+        char, hrp, hum = getCharacterParts()
+        if not char or not hrp or not hum then
+            return false
+        end
+        local p = (i == nSteps) and targetPos or startPos:Lerp(targetPos, i / nSteps)
+        pcall(function()
+            LocalPlayer:RequestStreamAroundAsync(p, 1.5)
+        end)
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+        char:PivotTo(CFrame.new(p))
+        pcall(function()
+            hum:Move(Vector3.new(0, 0, -0.05), false)
+        end)
+        if nSteps > 1 then
+            task.wait(0.115)
+        else
+            RunService.Heartbeat:Wait()
+            task.wait(0.08)
+        end
+    end
+    pcall(function()
+        hum:Move(Vector3.zero, false)
+    end)
+    hrp.AssemblyLinearVelocity = Vector3.zero
+    task.wait(0.28)
+    return true
+end
+
 local function teleportToSpot(spot, offsetVec, forceExactY)
     local char, hrp, hum = getCharacterParts()
     if not char or not hrp or not hum then
@@ -542,22 +591,8 @@ local function teleportToSpot(spot, offsetVec, forceExactY)
     end)
 
     local targetY = forceExactY and (spot.Y + 2.5) or findGroundYNear(dest, hrp, hum)
-    hrp.AssemblyLinearVelocity = Vector3.zero
-    hrp.AssemblyAngularVelocity = Vector3.zero
-    char:PivotTo(CFrame.new(dest.X, targetY, dest.Z))
-
-    -- Fiziği ve sunucu pozisyon replikasyonunu uyandırmak için küçük adım + bekleme
-    pcall(function()
-        hum:Move(Vector3.new(0, 0, -0.05), false)
-    end)
-    RunService.Heartbeat:Wait()
-    task.wait(0.08)
-    pcall(function()
-        hum:Move(Vector3.zero, false)
-    end)
-    hrp.AssemblyLinearVelocity = Vector3.zero
-    task.wait(0.3)
-    return true
+    local finalPos = Vector3.new(dest.X, targetY, dest.Z)
+    return stepMoveToPoint(finalPos)
 end
 
 local function inTreasureRange(spot, pos)
@@ -916,9 +951,9 @@ local function runOneTreasureMapCycle(allowAutoUseMap)
         if not TreasureHuntConfig.HasMap(th) then
             return false, "Harita kayboldu"
         end
-        if th.Island ~= targetIsland then
+        if th.Island ~= targetIsland or attempt > 1 then
             targetIsland = th.Island
-            local okTr2, trErr2 = travelToIsland(targetIsland)
+            local okTr2, trErr2 = travelToIsland(targetIsland, attempt > 1)
             if not okTr2 then
                 return false, trErr2 or "Ada seyahati başarısız"
             end
@@ -1075,9 +1110,7 @@ local function runOnePirateVaultCycle(ignoreMinThreshold)
         end)
         if hum then hum.Sit = false end
         if hrp.Anchored then hrp.Anchored = false end
-        hrp.AssemblyLinearVelocity = Vector3.zero
-        ch:PivotTo(CFrame.new(lockPos + Vector3.new(0, 3, 4)))
-        task.wait(0.35)
+        stepMoveToPoint(lockPos + Vector3.new(0, 3, 4))
     end
 
     State.BusyTask = string.format("Pirate Vault açılıyor (x%d Key)...", openAmt)
@@ -1158,9 +1191,7 @@ local function ensureAtAutumnDigsite()
         end)
         if hum then hum.Sit = false end
         if hrp.Anchored then hrp.Anchored = false end
-        hrp.AssemblyLinearVelocity = Vector3.zero
-        char:PivotTo(digZone.CFrame * CFrame.new(0, 3, 0))
-        task.wait(0.35)
+        stepMoveToPoint((digZone.CFrame * CFrame.new(0, 3, 0)).Position)
     end
 
     return true, digZone
