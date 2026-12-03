@@ -24,10 +24,15 @@ end
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 local VirtualUser = nil
+local VirtualInputManager = nil
 pcall(function()
     VirtualUser = game:GetService("VirtualUser")
+end)
+pcall(function()
+    VirtualInputManager = game:GetService("VirtualInputManager")
 end)
 
 local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
@@ -134,6 +139,9 @@ local State = {
         VaultKeysOpened = 0,
         DigsiteCompleted = 0,
         LastReward = "-",
+        AntiAfkPulses = 0,
+        LastAntiAfk = "-",
+        SuppressedIdleCount = 0,
     },
 }
 
@@ -1303,13 +1311,144 @@ MiscTab:CreateToggle({
     end,
 })
 
+-- Çok Katmanlı Anti-AFK Sistemi (VIM + VirtualUser + Idled Bastırma)
+local SuppressedIdleConns = {}
+local AntiAfkRunning = false
+local updateAntiAfkLabel
+
+local function onOwnIdled() end
+
+local function syncIdledSuppression(enable)
+    local gc = (type(getconnections) == "function") and getconnections or nil
+    if not gc or not LocalPlayer then
+        State.Stats.SuppressedIdleCount = 0
+        return 0
+    end
+    if enable then
+        local disabledCount = 0
+        pcall(function()
+            for _, conn in ipairs(gc(LocalPlayer.Idled)) do
+                if conn and conn.Function ~= onOwnIdled then
+                    if conn.Enabled then
+                        pcall(function()
+                            conn:Disable()
+                            table.insert(SuppressedIdleConns, conn)
+                        end)
+                    end
+                    if not conn.Enabled then
+                        disabledCount += 1
+                    end
+                end
+            end
+        end)
+        State.Stats.SuppressedIdleCount = disabledCount
+        return disabledCount
+    else
+        for _, conn in ipairs(SuppressedIdleConns) do
+            pcall(function()
+                if conn and conn.Enable then
+                    conn:Enable()
+                end
+            end)
+        end
+        table.clear(SuppressedIdleConns)
+        State.Stats.SuppressedIdleCount = 0
+        return 0
+    end
+end
+
+local function performAntiAfkPulse(reason)
+    if not Alive or AntiAfkRunning then
+        return false
+    end
+    AntiAfkRunning = true
+    local actedVim, actedVu = false, false
+
+    if State.AntiAFK then
+        syncIdledSuppression(true)
+    end
+
+    if VirtualInputManager then
+        local okKey = pcall(function()
+            VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.F15, false, game)
+            task.wait(0.05)
+            VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.F15, false, game)
+        end)
+        if okKey then
+            actedVim = true
+        end
+
+        pcall(function()
+            if UserInputService.MouseBehavior == Enum.MouseBehavior.Default then
+                local pos = UserInputService:GetMouseLocation()
+                VirtualInputManager:SendMouseMoveEvent(pos.X + 1, pos.Y, game)
+                task.wait(0.02)
+                VirtualInputManager:SendMouseMoveEvent(pos.X, pos.Y, game)
+                actedVim = true
+            end
+        end)
+    end
+
+    if VirtualUser then
+        local okVu = pcall(function()
+            local cam = Workspace.CurrentCamera
+            local cf = cam and cam.CFrame or CFrame.new()
+            VirtualUser:CaptureController()
+            VirtualUser:Button2Down(Vector2.new(0, 0), cf)
+            task.wait(0.05)
+            VirtualUser:Button2Up(Vector2.new(0, 0), cf)
+            VirtualUser:ClickButton2(Vector2.new(0, 0))
+        end)
+        if okVu then
+            actedVu = true
+        end
+    end
+
+    if actedVim or actedVu then
+        State.Stats.AntiAfkPulses += 1
+        State.Stats.LastAntiAfk = os.date("%H:%M:%S")
+    end
+
+    if updateAntiAfkLabel then
+        pcall(updateAntiAfkLabel)
+    end
+
+    AntiAfkRunning = false
+    if reason == "Test" then
+        logLine(string.format("Anti-AFK test OK (VIM:%s | VU:%s | Idled Bastırma:%d)",
+            tostring(actedVim), tostring(actedVu), State.Stats.SuppressedIdleCount))
+    end
+    return actedVim or actedVu
+end
+
+updateAntiAfkLabel = function()
+    if UIRefs.AntiAfkStatusText and UIRefs.AntiAfkStatusText.Set then
+        local vimFlag = VirtualInputManager and "VIM" or "-"
+        local vuFlag = VirtualUser and "VU" or "-"
+        UIRefs.AntiAfkStatusText:Set(string.format(
+            "Durum: %s (%s + %s + Idled) | Nabız: %d | Son: %s\nBastırılan Oyun/Sistem Idled Bağlantısı: %d",
+            State.AntiAFK and "Aktif" or "Kapalı",
+            vimFlag,
+            vuFlag,
+            State.Stats.AntiAfkPulses,
+            tostring(State.Stats.LastAntiAfk),
+            State.Stats.SuppressedIdleCount
+        ))
+    end
+end
+
 MiscTab:CreateToggle({
     name = "Anti-AFK Koruması",
     flag = "AntiAFK",
-    description = "20 dakika hareketsizlikte oyundan atılmayı önler",
+    description = "60s aralıkla VIM + VirtualUser nabzı gönderir ve oyun/Roblox Idled atmasını bastırır",
     value = true,
     callback = function(val)
         State.AntiAFK = val
+        syncIdledSuppression(val)
+        updateAntiAfkLabel()
+        if val then
+            task.spawn(performAntiAfkPulse, "ToggleOn")
+        end
     end,
 })
 
@@ -1319,6 +1458,42 @@ MiscTab:CreateToggle({
     value = true,
     callback = function(val)
         State.Notifications = val
+    end,
+})
+
+UIRefs.AntiAfkStatusText = MiscTab:CreateText({
+    name = "Anti-AFK Durumu",
+    text = "Başlatılıyor...",
+})
+
+MiscTab:CreateButton({
+    name = "Anti-AFK Şimdi Test Et",
+    callback = function()
+        task.spawn(function()
+            local ok = performAntiAfkPulse("Test")
+            notify("Anti-AFK Test", ok and ("Başarılı! Nabız #" .. tostring(State.Stats.AntiAfkPulses)) or "Başarısız")
+        end)
+    end,
+})
+
+MiscTab:CreateSection({ name = "Config (Tüm Hesaplar Ortak)" })
+
+MiscTab:CreateText({
+    name = "Otomatik Config Sistemi",
+    text = "Tüm ayarların Rayfield/Configurations/RLW_AutoTreasureMap.rfld dosyasına otomatik kaydedilir ve tüm hesaplarda ortak yüklenir.",
+})
+
+MiscTab:CreateButton({
+    name = "Ayarları Şimdi Kaydet (Tüm Hesaplar)",
+    callback = function()
+        local okSave = false
+        pcall(function()
+            if Window and type(Window.Save) == "function" then
+                okSave = Window:Save() == true
+            end
+        end)
+        logLine(okSave and "Config kaydedildi (tüm hesaplarda ortak)." or "Config kaydedilemedi.")
+        notify("Config", okSave and "Ayarlar tüm hesaplar için kaydedildi!" or "Kaydedilemedi!")
     end,
 })
 
@@ -1352,17 +1527,52 @@ MiscTab:CreateButton({
     end,
 })
 
--- Anti-AFK Bağlantısı
-if VirtualUser then
-    trackConn(LocalPlayer.Idled:Connect(function()
-        if Alive and State.AntiAFK then
-            pcall(function()
-                VirtualUser:CaptureController()
-                VirtualUser:ClickButton2(Vector2.new(0, 0))
-            end)
-        end
-    end))
+-- Reaktif Idled + Proaktif 60s Anti-AFK Döngüsü
+onOwnIdled = function()
+    if Alive and State.AntiAFK then
+        task.spawn(performAntiAfkPulse, "IdledEvent")
+    end
 end
+trackConn(LocalPlayer.Idled:Connect(onOwnIdled))
+
+task.spawn(function()
+    task.wait(1.2)
+    if Alive and State.AntiAFK then
+        performAntiAfkPulse("Startup")
+    end
+    local elapsed = 0
+    while Alive do
+        task.wait(15)
+        if not Alive then
+            break
+        end
+        elapsed += 15
+        if State.AntiAFK then
+            syncIdledSuppression(true)
+            updateAntiAfkLabel()
+            if elapsed >= 60 then
+                elapsed = 0
+                performAntiAfkPulse("Heartbeat")
+            end
+        else
+            elapsed = 0
+        end
+    end
+end)
+
+-- İlk çalıştırmada paylaşımlı config dosyası yoksa otomatik oluştur
+task.delay(2.5, function()
+    if not Alive then
+        return
+    end
+    pcall(function()
+        if type(isfile) == "function" and not isfile("Rayfield/Configurations/RLW_AutoTreasureMap.rfld") then
+            if Window and type(Window.Save) == "function" then
+                Window:Save()
+            end
+        end
+    end)
+end)
 
 -- Durum & İstatistik Yenileme Döngüsü
 task.spawn(function()
@@ -1512,6 +1722,7 @@ local function cleanup()
     end
     Alive = false
     IsTaskRunning = false
+    pcall(syncIdledSuppression, false)
     for _, c in ipairs(Connections) do
         pcall(function()
             c:Disconnect()
