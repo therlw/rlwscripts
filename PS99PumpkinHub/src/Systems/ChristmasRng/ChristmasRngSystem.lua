@@ -1,0 +1,1792 @@
+-- src/Systems/ChristmasRng/ChristmasRngSystem.lua
+-- Complete, Anti-Cheat-Safe & Coin-Optimal Christmas RNG Automation Engine
+-- Handles all 18 Christmas RNG systems:
+--   1. Zone-Aware Movement (Hub <-> Zones 2..5 Portals in Teleport & Legit Walk)
+--   2. Auto Teleport To Best Christmas Area (Weather-Aware Unlocked Zone Selection)
+--   3. Auto Buy Next Christmas Area (Zones 2..5: 45K -> 200K -> 500K -> 1.1M)
+--   4. Auto Buy Upgrade Tree (Mathematical Zero-to-Max ROI Order + Prerequisite Resolver)
+--   5. Auto Buy Season Pass Rewards ("Winter 2026" Tier Unlocks)
+--   6. Auto Roll Christmas Dice (Respects SpeedCap/Cooldown + Optional Native HideRolls)
+--   7. Auto Use Lucky Dice (LD1/LD2 duration aware + Mega stack/craft-reserve aware)
+--   8. Auto Craft Lucky Dice (Range <= 20 + 30/min rate limit + coin reserve aware)
+--   9. Auto Buy Dice (AutoDiceBuy Tree Toggle + Direct Merchant Fallback)
+--  10. Auto Break Mega Chest (Ring-Bound PetsInRingOnly + Legit CPS Tap + MinShare Safe)
+--  11. Auto Break Luck Chests (Unlocked Zone 2..5 Chests, Ring + Pets + Legit CPS)
+--  12. Auto Find Elf (Daily Spot 1..14 within ElfRange)
+--  13. Auto Place Best Pets In Stations (Max PetFactor + Auto-Swap Stronger Bag Pets)
+--  14. Auto Claim Stations (Walk/TP to CollectPad / Station + Claim Loot)
+--  15. Auto Craft Christmas Potions (Claim Queue + Craft T3 -> T2 -> T1 at Potions Machine)
+--  16. Auto Use Christmas Potions (Zero-Waste Skip During Stronger Zone Weather)
+--  17. Auto Sell Pets To Pet Merchant (Within SellRange <= 20, Reserves Top Station Pets!)
+
+local ChristmasRngSystem = {}
+
+function ChristmasRngSystem.Init(ctx)
+    local LocalPlayer = ctx.Roblox.LocalPlayer
+    local Net = ctx.Net
+    local Utils = ctx.Utils
+    local Move = ctx.Movement
+    local States = ctx.States
+    local CONFIG = ctx.Config
+    local Lifecycle = ctx.Lifecycle
+    local Cooldowns = ctx.Runtime.Cooldowns
+
+    local XR = {
+        _liveDiceMerchant = nil,
+        _passCache = nil,
+        _passCacheAt = 0,
+        _craftQueueCache = nil,
+        _craftQueueAt = 0,
+        _activeStationPetsCache = {},
+        _zoneTransitionUntil = 0,
+        _treeNodeMapCache = nil,
+        _sortedStationsDirty = false,
+        _busyMovementOwner = nil,
+        _lastJoinedChestUid = nil,
+        _lastJoinedPetCount = 0,
+    }
+
+    -- Analyzed optimal zero-to-max progression order across all 58 purchasable Upgrade Tree nodes.
+    -- Guarantees prerequisite parents are unlocked before children and early speed/luck/merchant ROI
+    -- accelerates Zone 2..5 progression without starving gates or wasting coins.
+    local PROGRESSIVE_UPGRADE_ORDER = {
+        -- Phase 1: Core Speed, Auto Roll & Hide Rolls (~1.5K total -> massive multiplier)
+        2, 5, 3, 6, 4, 8, 920, 7, 921,
+
+        -- Phase 2: Early Luck + Better Merchant + AutoDiceBuy + Bells + Potions I + Stations Base (~9K)
+        100, 101, 102,
+        600, 601, 607,
+        700, 703, 900,
+        200, 201, 215, 203,
+        103, 930, 400, 104, 603, 714,
+
+        -- Phase 3: Early Mid Power Spikes (~45K total cumulative)
+        204, 206, 202, 216,
+        300, 305, 308, 301,
+        706, 709, 903, 712,
+        205, 401, 105, 701,
+
+        -- Phase 4: Zone 2-5 Progression Synergy (Stations Slots, Egg III, Huge Luck II, Egg Luck III)
+        905, 302, 908, 402, 911, 106, 914,
+
+        -- Phase 5: Mid-Late Multiplier Scaling (Coins II, Batch Craft, Better Egg IV, Speed VI-VII, Top Shelf, Stocked)
+        704, 208, 922, 716, 717, 403, 602, 715, 207, 604, 931, 707, 710, 923,
+        210, 605, 713, 904, 906, 909, 912, 915, 932, 107, 217, 907, 933,
+
+        -- Phase 6: Endgame Powerhouses (Gargantuan, Double Roll, Roll Speed VIII, Perfect Storm, III tiers)
+        910, 924, 502, 913, 309, 702, 304, 705, 916, 718, 209, 306, 211, 108,
+        800, 708, 606, 303, 711, 307,
+    }
+
+    local DICE_IDS = {
+        LD1 = "Lucky Dice V3",
+        LD2 = "Lucky Dice II V3",
+        Mega1 = "Mega Lucky Dice V3",
+        Mega2 = "Mega Lucky Dice II V3",
+    }
+
+    local PERK_LIST = { "RollFaster", "MoreCoins", "GoldRainbow", "Shiny" }
+
+    --------------------------------------------------------------------
+    -- Helpers: Game State, Streaming, Coordinates & Zone Navigation
+    --------------------------------------------------------------------
+    local function getWorldMod()
+        return Net.Mod.XR_World
+    end
+
+    local function getNextLockedZone()
+        local ZUtil = Net.Mod.Util_ChristmasRngZones
+        local IZ = Net.Mod.InstanceZoneCmds
+        if not IZ or not IZ.IsUnlocked then return nil, nil end
+        if ZUtil and ZUtil.NextZone then
+            local okN, nextZ = pcall(ZUtil.NextZone, function(z)
+                return IZ.IsUnlocked(z) == true
+            end)
+            if okN and type(nextZ) == "number" then
+                local okP, price = pcall(ZUtil.PriceForZone, nextZ)
+                return nextZ, (okP and type(price) == "number") and price or nil
+            end
+        else
+            for z = 2, 5 do
+                if IZ.IsUnlocked(z) ~= true then
+                    return z, nil
+                end
+            end
+        end
+        return nil, nil
+    end
+
+    local function isZoneUnlocked(zone)
+        if zone == 1 then return true end
+        local IZ = Net.Mod.InstanceZoneCmds
+        if IZ and IZ.IsUnlocked then
+            local ok, res = pcall(IZ.IsUnlocked, zone)
+            return ok and res == true
+        end
+        return false
+    end
+
+    local function getHighestUnlockedZone()
+        local best = 1
+        for z = 2, 5 do
+            if isZoneUnlocked(z) then
+                best = z
+            end
+        end
+        return best
+    end
+
+    local function getMachinePos(machineName)
+        local model = Net.GetChristmasRngModel()
+        if model then
+            local World = getWorldMod()
+            if World and World.Machine then
+                local okM, mach = pcall(World.Machine, model, machineName)
+                if okM and mach then
+                    local pad = mach:FindFirstChild("Pad")
+                    if pad and pad:IsA("BasePart") then return pad.Position end
+                    local p = Utils.getInstancePos(mach)
+                    if p then return p end
+                end
+            end
+            local found = model:FindFirstChild(machineName, true)
+            if found then
+                local pad = found:FindFirstChild("Pad")
+                if pad and pad:IsA("BasePart") then return pad.Position end
+                local p = Utils.getInstancePos(found)
+                if p then return p end
+            end
+        end
+        return Move.FindClosestMachinePos and Move.FindClosestMachinePos(machineName) or nil
+    end
+
+    local function getZoneSafePos(zone)
+        local model = Net.GetChristmasRngModel()
+        if not model then return nil end
+        local World = getWorldMod()
+        if zone == 1 then
+            if World and World.Spot then
+                local okS, eggSpot = pcall(World.Spot, model, "Egg")
+                if okS and eggSpot then
+                    local p = Utils.getInstancePos(eggSpot)
+                    if p then return p end
+                end
+            end
+        end
+        if World and World.ZoneTeleport then
+            local okT, tp = pcall(World.ZoneTeleport, model, zone)
+            if okT and tp then
+                local p = Utils.getInstancePos(tp)
+                if p then return p end
+            end
+        end
+        if World and World.Ground then
+            local okG, gr = pcall(World.Ground, model, zone)
+            if okG and gr then
+                local p = Utils.getInstancePos(gr)
+                if p then return p end
+            end
+        end
+        return nil
+    end
+
+    local function requestStreamFloorAt(pos)
+        if not pos then return end
+        pcall(function()
+            LocalPlayer:RequestStreamAroundAsync(pos, 1.0)
+        end)
+        local char = LocalPlayer.Character
+        local rayParams = RaycastParams.new()
+        rayParams.FilterType = Enum.RaycastFilterType.Exclude
+        rayParams.FilterDescendantsInstances = char and { char } or {}
+        rayParams.RespectCanCollide = true
+
+        local deadline = os.clock() + 0.75
+        while os.clock() < deadline do
+            local hit = workspace:Raycast(pos + Vector3.new(0, 12, 0), Vector3.new(0, -100, 0), rayParams)
+            if hit then
+                return Vector3.new(pos.X, hit.Position.Y, pos.Z)
+            end
+            task.wait(0.05)
+        end
+        return pos
+    end
+
+    --- Moves cleanly across Hub <-> Zones 2..5 using official portals (ChristmasRng_Portal / ChristmasRng_Hub)
+    --- when changing elevation/island zones, obeying both "Teleport" and "Legit Walk" seamlessly.
+    local function moveToChristmasZone(targetZone, targetPos, arrivalDist, abortCheckFn)
+        if not Net.IsInChristmasRng() then return false end
+        targetZone = tonumber(targetZone) or 1
+        if targetZone >= 2 and not isZoneUnlocked(targetZone) then
+            return false
+        end
+
+        local model = Net.GetChristmasRngModel()
+        local World = getWorldMod()
+        local curZone = Net.GetChristmasRngZone()
+
+        if curZone ~= targetZone then
+            if curZone >= 2 then
+                local retPortal = model and World and World.Return and World.Return(model, curZone)
+                local retPart = retPortal and World.PortalPart and World.PortalPart(retPortal)
+                if retPart then
+                    Move.MoveTo(retPart.Position, 6.0, 3.2, abortCheckFn)
+                end
+                local okHub = Net.InvokeChristmasRngCustom("ChristmasRng_Hub")
+                if okHub then
+                    local waitUntil = os.clock() + 2.2
+                    while os.clock() < waitUntil and Net.GetChristmasRngZone() ~= 1 do
+                        if abortCheckFn and abortCheckFn() then return false end
+                        task.wait(0.08)
+                    end
+                    task.wait(0.15)
+                end
+                curZone = Net.GetChristmasRngZone()
+            end
+
+            if targetZone >= 2 and curZone ~= targetZone then
+                local portal = model and World and World.Portal and World.Portal(model, targetZone)
+                local pPart = portal and World.PortalPart and World.PortalPart(portal)
+                if pPart then
+                    Move.MoveTo(pPart.Position, 6.0, 3.2, abortCheckFn)
+                end
+                if abortCheckFn and abortCheckFn() then return false end
+                local okP = Net.InvokeChristmasRngCustom("ChristmasRng_Portal", targetZone)
+                if okP then
+                    local waitUntil = os.clock() + 2.4
+                    while os.clock() < waitUntil and Net.GetChristmasRngZone() ~= targetZone do
+                        if abortCheckFn and abortCheckFn() then return false end
+                        task.wait(0.08)
+                    end
+                    task.wait(0.18)
+                end
+            end
+
+            if Net.GetChristmasRngZone() ~= targetZone then
+                return false
+            end
+        end
+
+        if not targetPos then
+            return true
+        end
+
+        local _, hrp = Utils.getCharacterParts()
+        if not hrp then return false end
+        if Utils.flatDist(hrp.Position, targetPos) <= (arrivalDist or 6.0)
+            and math.abs(hrp.Position.Y - targetPos.Y) <= 24 then
+            return true
+        end
+
+        if Move.GetMode and Move.GetMode() == "Teleport" then
+            local grounded = requestStreamFloorAt(targetPos) or targetPos
+            return Move.TeleportTo(grounded, 3.3)
+        end
+        return Move.MoveTo(targetPos, arrivalDist or 6.0, 3.2, abortCheckFn)
+    end
+
+    local function getFakeGroundPart(zone)
+        local things = workspace:FindFirstChild("__THINGS")
+        local fake = things and things:FindFirstChild("__FAKE_INSTANCE_GROUND")
+        local xrFake = fake and fake:FindFirstChild("ChristmasRng")
+        if not xrFake then return nil end
+        local p = xrFake:FindFirstChild(tostring(zone))
+        return (p and p:IsA("BasePart")) and p or nil
+    end
+
+    local function computeChestStandPos(chestPos, chestZone, reach)
+        if not chestPos then return nil end
+        local desiredDist = math.max(3.5, math.min((reach or 16) - 4.0, 12.0))
+        local _, hrp = Utils.getCharacterParts()
+        local ref = hrp and hrp.Position or (chestPos + Vector3.new(desiredDist, 0, 0))
+        local flat = Vector3.new(ref.X - chestPos.X, 0, ref.Z - chestPos.Z)
+        local dir = (flat.Magnitude > 0.25) and flat.Unit or Vector3.new(1, 0, 0)
+        local stand = chestPos + dir * math.min(flat.Magnitude, desiredDist)
+
+        -- Clamp horizontally inside __FAKE_INSTANCE_GROUND[zone] so PetAI ringEligible is guaranteed true
+        local fakePart = getFakeGroundPart(chestZone)
+        if fakePart then
+            local rel = fakePart.CFrame:PointToObjectSpace(stand)
+            local halfX = math.max(1, fakePart.Size.X * 0.5 - 2.0)
+            local halfZ = math.max(1, fakePart.Size.Z * 0.5 - 2.0)
+            local clampedRel = Vector3.new(
+                math.clamp(rel.X, -halfX, halfX),
+                0,
+                math.clamp(rel.Z, -halfZ, halfZ)
+            )
+            local worldInside = fakePart.CFrame:PointToWorldSpace(clampedRel)
+            stand = Vector3.new(worldInside.X, chestPos.Y, worldInside.Z)
+        end
+        return stand
+    end
+
+    --------------------------------------------------------------------
+    -- Merchant & Queue Listeners + GC Sync
+    --------------------------------------------------------------------
+    local function syncDiceMerchantFromGC()
+        if XR._liveDiceMerchant and type(XR._liveDiceMerchant.Offers) == "table" then
+            return XR._liveDiceMerchant
+        end
+        if type(getgc) ~= "function" or type(islclosure) ~= "function" or type(debug) ~= "table" or type(debug.getupvalues) ~= "function" then
+            return nil
+        end
+        for _, fn in ipairs(getgc()) do
+            if type(fn) == "function" and islclosure(fn) then
+                local okS, src = pcall(debug.info, fn, "s")
+                if okS and type(src) == "string" and string.find(src, "Merchants", 1, true) then
+                    local okU, ups = pcall(debug.getupvalues, fn)
+                    if okU and type(ups) == "table" then
+                        for _, v in pairs(ups) do
+                            if type(v) == "table" and getmetatable(v) == nil then
+                                local dm = rawget(v, "ChristmasRngDiceMerchant")
+                                if type(dm) == "table" and type(dm.Offers) == "table" then
+                                    XR._liveDiceMerchant = dm
+                                    return dm
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return nil
+    end
+
+    function XR.BindListeners()
+        local M = Net.Mod
+        if M.Network and M.Network.Fired then
+            local okSig, sig = pcall(M.Network.Fired, "Merchant_Updated")
+            if okSig and sig and sig.Connect then
+                Lifecycle.TrackConnection(sig:Connect(function(payload)
+                    if type(payload) == "table" and type(payload.ChristmasRngDiceMerchant) == "table" then
+                        XR._liveDiceMerchant = payload.ChristmasRngDiceMerchant
+                    end
+                end))
+            end
+        end
+        if M.ChristmasRngTreeCmds and M.ChristmasRngTreeCmds.Changed and M.ChristmasRngTreeCmds.Changed.Connect then
+            Lifecycle.TrackConnection(M.ChristmasRngTreeCmds.Changed:Connect(function()
+                XR._sortedStationsDirty = true
+            end))
+        end
+        task.spawn(function()
+            task.wait(0.8)
+            local res = Net.NetworkInvoke("Merchant_GetOffers")
+            if type(res) == "table" and type(res.ChristmasRngDiceMerchant) == "table" then
+                XR._liveDiceMerchant = res.ChristmasRngDiceMerchant
+            else
+                syncDiceMerchantFromGC()
+            end
+        end)
+    end
+
+    --------------------------------------------------------------------
+    -- 1. Auto Roll Christmas Dice (Respects ComputeCooldown + HideRolls)
+    --------------------------------------------------------------------
+    function XR.TryRollChristmasDice()
+        if not States.ChristmasRng.AutoRollDice or not Net.IsInChristmasRng() then
+            return false
+        end
+        local M = Net.Mod
+        local RngEggCmds = M.RngEggCmds
+        local RngEggs = M.Directory and M.Directory.RngEggs
+        local Types = M.ChristmasRng_Types
+        if not RngEggCmds or not RngEggs or not Types then return false end
+
+        local eggId = Types.EGG or "ChristmasRng"
+        local eggDir = RngEggs[eggId]
+        if not eggDir then return false end
+
+        -- Respect native UI lock if player opens Upgrade Tree
+        if RngEggCmds.UpgradesOpen and RngEggCmds.UpgradesOpen() then
+            return false
+        end
+        if RngEggCmds.IsRevealing and RngEggCmds.IsRevealing() then
+            return false
+        end
+
+        -- Sync native HideRolls when unlocked & requested
+        if States.ChristmasRng.UseNativeHideRolls and RngEggCmds.GetPower then
+            local okHP, hidePow = pcall(RngEggCmds.GetPower, eggDir, "HideRolls")
+            if okHP and type(hidePow) == "number" and hidePow > 0 then
+                if RngEggCmds.IsRollingHidden and not RngEggCmds.IsRollingHidden() then
+                    pcall(RngEggCmds.SetHiddenRolls, true)
+                    Net.NetworkFire("Rng_HiddenRoll_Enable_V3")
+                end
+            end
+        end
+
+        local okCD, cd = pcall(RngEggCmds.ComputeCooldown, eggDir)
+        local rollInterval = ((okCD and type(cd) == "number") and cd or 4.0) + 0.08
+        local now = os.clock()
+        if now - (Cooldowns.LastRollAt or 0) < rollInterval then
+            return false
+        end
+
+        Cooldowns.LastRollAt = now
+        local okR, success, msg, summary = pcall(RngEggCmds.Roll, eggId)
+        if okR and success then
+            ctx.Runtime.Telemetry.RollsPerformed = (ctx.Runtime.Telemetry.RollsPerformed or 0) + 1
+            if M.OddsPanel and M.OddsPanel.Refresh then
+                pcall(M.OddsPanel.Refresh)
+            end
+            return true
+        elseif okR and type(msg) == "string" and (msg:find("fast", 1, true) or msg:find("already", 1, true)) then
+            Cooldowns.LastRollAt = now + 0.25
+        end
+        return false
+    end
+
+    --------------------------------------------------------------------
+    -- 2. Auto Craft Lucky Dice (Range <= 20 + 30/min limit + coin safety)
+    --------------------------------------------------------------------
+    function XR.TryCraftLuckyDice()
+        if not States.ChristmasRng.AutoCraftLuckyDice or not Net.IsInChristmasRng() then
+            return false
+        end
+        if Net.GetFFlag("ChristmasRng_DiceCraftEnabled", true) ~= true then
+            return false
+        end
+
+        local now = os.clock()
+        local minInterval = math.max(CONFIG.DiceCraftCooldown or 2.3, 60 / math.max(1, Net.GetNumberFFlag("ChristmasRng_DiceCraftPerMinute", 30)) + 0.25)
+        if now - (Cooldowns.LastDiceCraftAt or 0) < minInterval then
+            return false
+        end
+
+        local M = Net.Mod
+        local LDCmds = M.LuckyDiceCmds
+        local LD = M.LuckyDice_Types
+        if not LDCmds or not LD or not LD.Recipes then return false end
+
+        local selectedSet = Utils.arrayToSet(States.ChristmasRng.SelectedCraftDice or {})
+        local coins = Net.GetChristmasRngCoins()
+        local nextZone, nextPrice = getNextLockedZone()
+        local savingForArea = States.ChristmasRng.ReserveCoinsForAreas and States.ChristmasRng.AutoBuyNextArea and nextZone and nextPrice
+
+        -- Priority: Mega2 -> Mega1 -> LD2 (higher tiers consume lower ones cleanly)
+        local craftOrder = { DICE_IDS.Mega2, DICE_IDS.Mega1, DICE_IDS.LD2 }
+        for _, diceId in ipairs(craftOrder) do
+            if selectedSet[diceId] then
+                local maxByItems = 0
+                local okMax, mVal = pcall(LDCmds.ComputeMaxCraftable, diceId)
+                if okMax and type(mVal) == "number" then
+                    maxByItems = math.floor(mVal)
+                end
+
+                if maxByItems >= 1 then
+                    local recipe = LD.Recipes[diceId]
+                    local coinPerUnit = 0
+                    if type(recipe) == "table" then
+                        for _, ing in ipairs(recipe) do
+                            if ing.IsA and ing:IsA("Currency") then
+                                coinPerUnit = ing:GetAmount() or 0
+                            end
+                        end
+                    end
+
+                    -- Don't starve Zone 2..5 gate unlock or Phase-1 AutoRoll/HideRolls bootstrap
+                    local TreeCmds = M.ChristmasRngTreeCmds
+                    local coreReady = TreeCmds and TreeCmds.IsUnlocked and TreeCmds.IsUnlocked(5) and TreeCmds.IsUnlocked(8)
+                    local coinBudget = coins
+                    if savingForArea then
+                        if (not coreReady) and coinPerUnit >= 50 then
+                            coinBudget = math.max(0, coins - 220)
+                        elseif coinPerUnit > 1000 then
+                            coinBudget = coins - nextPrice
+                        end
+                    end
+
+                    local maxByCoins = (coinPerUnit > 0) and math.floor(math.max(0, coinBudget) / coinPerUnit) or LD.MAX_AMOUNT
+                    local craftAmt = math.min(maxByItems, maxByCoins, LD.MAX_AMOUNT or 1000, 100)
+
+                    if craftAmt >= 1 then
+                        local World = getWorldMod()
+                        local tablePos = World and World.MACHINE and getMachinePos(World.MACHINE.DiceTable)
+                        if tablePos then
+                            local maxRange = math.max(8, Net.GetNumberFFlag("ChristmasRng_DiceCraftRange", 20) - 4)
+                            if not moveToChristmasZone(1, tablePos, maxRange, function() return not States.ChristmasRng.AutoCraftLuckyDice end) then
+                                return false
+                            end
+                        end
+
+                        Cooldowns.LastDiceCraftAt = os.clock()
+                        local okC, resOk = pcall(LDCmds.Craft, diceId, craftAmt)
+                        if okC and resOk == true then
+                            ctx.Runtime.Status.Event = string.format("Crafted %dx %s", craftAmt, diceId)
+                            return true
+                        end
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    --------------------------------------------------------------------
+    -- 3. Auto Use Lucky Dice (Duration & Mega Stack & Craft Reserve Aware)
+    --------------------------------------------------------------------
+    function XR.TryUseLuckyDice()
+        if not States.ChristmasRng.AutoUseLuckyDice or not Net.IsInChristmasRng() then
+            return false
+        end
+        local now = os.clock()
+        if now - (Cooldowns.LastDiceUseAt or 0) < (CONFIG.DiceUseCooldown or 1.4) then
+            return false
+        end
+
+        local M = Net.Mod
+        local LDCmds = M.LuckyDiceCmds
+        local BuffCmds = M.BoostCmds
+        local Directory = M.Directory
+        if not LDCmds then return false end
+
+        local selectedUse = Utils.arrayToSet(States.ChristmasRng.SelectedUseDice or {})
+        local selectedCraft = States.ChristmasRng.AutoCraftLuckyDice and Utils.arrayToSet(States.ChristmasRng.SelectedCraftDice or {}) or {}
+
+        local function isStandardBuffActive(diceId)
+            local okDir, hasBuff = pcall(function()
+                return Directory and Directory.Buffs and rawget(Directory.Buffs, diceId) ~= nil
+            end)
+            if okDir and hasBuff and M.BuffCmds and M.BuffCmds.IsActive then
+                return M.BuffCmds.IsActive(diceId)
+            end
+            if LDCmds.BuffActive then
+                local okA, res = pcall(LDCmds.BuffActive, diceId)
+                return okA and res == true
+            end
+            return false
+        end
+
+        -- Standard dice: keep highest selected standard buff active unless reserved for crafting up
+        local highestZoneNow = getHighestUnlockedZone()
+        local coinsNow = Net.GetChristmasRngCoins()
+        local stdOrder = {
+            { id = DICE_IDS.LD2, reserveIf = DICE_IDS.Mega1, recipeMin = 500, requireEndgameForReserve = true },
+            { id = DICE_IDS.LD1, reserveIf = DICE_IDS.LD2, recipeMin = 5, requireEndgameForReserve = false },
+        }
+        for _, entry in ipairs(stdOrder) do
+            if selectedUse[entry.id] then
+                local amt = Net.GetMiscCount(entry.id)
+                local canSpend = amt
+                local shouldReserve = selectedCraft[entry.reserveIf] and amt > 0
+                if shouldReserve and entry.requireEndgameForReserve then
+                    -- Crafting 1 Mega Lucky Dice takes 500 LD2 + 1M Coins; don't hoard 500 LD2 during early/mid Zones 1..3!
+                    shouldReserve = (highestZoneNow >= 4 or coinsNow >= 500000)
+                end
+                if shouldReserve then
+                    canSpend = (amt > entry.recipeMin) and (amt - entry.recipeMin) or 0
+                end
+                local activeRem = (entry.id == DICE_IDS.LD2 and LDCmds.ComputeStandardRemaining and LDCmds.ComputeStandardRemaining()) or 0
+                if canSpend >= 1 and (not isStandardBuffActive(entry.id) or activeRem < 5) then
+                    local useAmt = (entry.id == DICE_IDS.LD2 and highestZoneNow < 4) and 1 or math.min(canSpend, 5)
+                    Cooldowns.LastDiceUseAt = os.clock()
+                    local okServer = Net.NetworkInvoke("LuckyDice_Consume_V3", entry.id, useAmt)
+                    if okServer == true then
+                        ctx.Runtime.Status.Event = string.format("Used %dx %s", useAmt, entry.id)
+                        return true
+                    end
+                end
+            end
+        end
+
+        -- Mega dice: use Mega2 then Mega1 (respecting existing Mega stack)
+        local megaAmtActive = (LDCmds.ComputeMegaAmount and LDCmds.ComputeMegaAmount()) or 0
+        if (not States.ChristmasRng.UseMegaDiceOnlyWhenEmpty) or megaAmtActive <= 0 then
+            local megaOrder = {
+                { id = DICE_IDS.Mega2, reserveIf = nil, recipeMin = 0 },
+                { id = DICE_IDS.Mega1, reserveIf = DICE_IDS.Mega2, recipeMin = 3 },
+            }
+            for _, entry in ipairs(megaOrder) do
+                if selectedUse[entry.id] then
+                    local amt = Net.GetMiscCount(entry.id)
+                    local canSpend = amt
+                    if entry.reserveIf and selectedCraft[entry.reserveIf] then
+                        canSpend = (amt >= entry.recipeMin) and (amt % entry.recipeMin) or amt
+                    end
+                    if canSpend >= 1 and megaAmtActive <= 2 then
+                        Cooldowns.LastDiceUseAt = os.clock()
+                        local okServer = Net.NetworkInvoke("LuckyDice_ConsumeMega_V3", entry.id, 1)
+                        if okServer == true then
+                            ctx.Runtime.Status.Event = string.format("Used 1x %s", entry.id)
+                            return true
+                        end
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    --------------------------------------------------------------------
+    -- 4. Auto Buy Dice (Tree AutoDiceBuy Toggle + Pre-Unlock Direct Merchant)
+    --------------------------------------------------------------------
+    function XR.TryBuyDice()
+        if not States.ChristmasRng.AutoBuyDice or not Net.IsInChristmasRng() then
+            return false
+        end
+        if Net.GetFFlag("ChristmasRng_DiceMerchantEnabled", true) ~= true then
+            return false
+        end
+
+        local now = os.clock()
+        if now - (Cooldowns.LastDiceBuyAt or 0) < (CONFIG.DiceBuyCooldown or 1.5) then
+            return false
+        end
+
+        local M = Net.Mod
+        -- Step A: Once Tree Node "AutoDiceBuy" (607) is unlocked, ensure native auto-buy is enabled!
+        local TreeUtil = M.Util_ChristmasRngTree
+        local DiceMerchantCmds = M.XR_DiceMerchant
+        if TreeUtil and TreeUtil.Power then
+            local okP, pow = pcall(TreeUtil.Power, LocalPlayer, "AutoDiceBuy")
+            if okP and type(pow) == "number" and pow > 0 and DiceMerchantCmds then
+                if DiceMerchantCmds.AutoDiceBuyOn and not DiceMerchantCmds.AutoDiceBuyOn() then
+                    Cooldowns.LastDiceBuyAt = now
+                    local okSet = pcall(DiceMerchantCmds.SetAutoDiceBuy, true)
+                    if okSet then
+                        ctx.Runtime.Status.Event = "Auto Dice Buy toggled ON!"
+                        return true
+                    end
+                end
+            end
+        end
+
+        -- Step B: Before AutoDiceBuy is unlocked (or to scoop remaining stock safely)
+        local dmState = XR._liveDiceMerchant or syncDiceMerchantFromGC()
+        if not dmState or type(dmState.Offers) ~= "table" or not dmState.Seed then
+            return false
+        end
+
+        local nextZone, nextPrice = getNextLockedZone()
+        local coins = Net.GetChristmasRngCoins()
+        local skipMegaIfSaving = States.ChristmasRng.SkipMegaMerchantIfSavingArea and nextZone and nextPrice
+        local TreeCmds = M.ChristmasRngTreeCmds
+        local autoRollReady = TreeCmds and TreeCmds.IsUnlocked and TreeCmds.IsUnlocked(5)
+
+        for slotStr, offer in pairs(dmState.Offers) do
+            if type(offer) == "table" and (tonumber(offer.Stock) or 0) > 0 then
+                local priceData = offer.PriceData and offer.PriceData.data
+                local cost = tonumber(priceData and priceData._am) or math.huge
+                local itemId = offer.ItemData and offer.ItemData.data and offer.ItemData.data.id or "Dice"
+                local tooExpensiveForGate = skipMegaIfSaving and cost >= 50000 and (coins - cost) < nextPrice
+                local waitForAutoRoll = States.ChristmasRng.ReserveCoinsForAreas and (not autoRollReady) and (coins - cost) < 110
+                if cost <= coins and not tooExpensiveForGate and not waitForAutoRoll then
+                    local slotNum = tonumber(slotStr)
+                    if slotNum then
+                        local World = getWorldMod()
+                        local merchPos = World and World.MACHINE and getMachinePos(World.MACHINE.DiceMerchant)
+                        if merchPos then
+                            if not moveToChristmasZone(1, merchPos, 14.0, function() return not States.ChristmasRng.AutoBuyDice end) then
+                                return false
+                            end
+                        end
+                        Cooldowns.LastDiceBuyAt = os.clock()
+                        local resOk = Net.NetworkInvoke("Merchant_RequestPurchase", "ChristmasRngDiceMerchant", slotNum, false, dmState.Seed)
+                        if resOk == true then
+                            offer.Stock = math.max(0, (tonumber(offer.Stock) or 1) - 1)
+                            ctx.Runtime.Status.Event = "Bought Dice: " .. tostring(itemId)
+                            return true
+                        end
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    --------------------------------------------------------------------
+    -- 5. Auto Buy Next Christmas Area (Zones 2..5: 45K -> 200K -> 500K -> 1.1M)
+    --------------------------------------------------------------------
+    function XR.TryBuyNextArea()
+        if not States.ChristmasRng.AutoBuyNextArea or not Net.IsInChristmasRng() then
+            return false
+        end
+        local now = os.clock()
+        if now - (Cooldowns.LastAreaBuyAt or 0) < (CONFIG.AreaBuyCooldown or 1.5) then
+            return false
+        end
+
+        local nextZone, price = getNextLockedZone()
+        if not nextZone or not price then return false end
+
+        local coins = Net.GetChristmasRngCoins()
+        if coins < price then return false end
+
+        local model = Net.GetChristmasRngModel()
+        local World = getWorldMod()
+        local gate = model and World and World.Gate and World.Gate(model, nextZone)
+        local portal = model and World and World.Portal and World.Portal(model, nextZone)
+        local gatePos = Utils.getInstancePos(gate) or Utils.getInstancePos(portal)
+        if gatePos then
+            if not moveToChristmasZone(1, gatePos, 18.0, function() return not States.ChristmasRng.AutoBuyNextArea end) then
+                return false
+            end
+        end
+
+        Cooldowns.LastAreaBuyAt = os.clock()
+        local instanceId = (Net.Mod.ChristmasRng_Types and Net.Mod.ChristmasRng_Types.INSTANCE) or "ChristmasRng"
+        local resOk = Net.NetworkInvoke("InstanceZones_RequestPurchase", instanceId, nextZone, price)
+        if resOk == true then
+            ctx.Runtime.Telemetry.AreasBought = (ctx.Runtime.Telemetry.AreasBought or 0) + 1
+            ctx.Runtime.Status.Event = string.format("Bought Christmas Zone %d!", nextZone)
+            return true
+        end
+        return false
+    end
+
+    --------------------------------------------------------------------
+    -- 6. Auto Buy Upgrade Tree (Optimal ROI Order + Anti-Waste Gate Guard)
+    --------------------------------------------------------------------
+    function XR.TryBuyUpgradeTree()
+        if not States.ChristmasRng.AutoBuyUpgradeTree or not Net.IsInChristmasRng() then
+            return false
+        end
+        local now = os.clock()
+        if now - (Cooldowns.LastUpgradeAt or 0) < (CONFIG.UpgradeCooldown or 0.55) then
+            return false
+        end
+
+        local M = Net.Mod
+        local TreeCmds = M.ChristmasRngTreeCmds
+        local TreeUtil = M.Util_ChristmasRngTree
+        if not TreeCmds or not TreeCmds.IsLoaded or not TreeCmds.IsLoaded() or not TreeUtil then
+            return false
+        end
+
+        local coins = Net.GetChristmasRngCoins()
+        local nextZone, nextZonePrice = getNextLockedZone()
+        local reserveForArea = States.ChristmasRng.ReserveCoinsForAreas and States.ChristmasRng.AutoBuyNextArea and nextZone and nextZonePrice
+
+        -- Helper: resolves the first unowned prerequisite ancestor for targetId, or targetId if immediately unlockable
+        local function firstBuyableInChain(nodeId)
+            local chain = {}
+            local cur = TreeUtil.Node(nodeId)
+            local guard = 0
+            while cur and not cur.Root and guard < 20 do
+                guard = guard + 1
+                if not TreeCmds.IsUnlocked(cur.NodeId) then
+                    table.insert(chain, 1, cur.NodeId)
+                else
+                    break
+                end
+                cur = cur.Parent
+            end
+            for _, cid in ipairs(chain) do
+                if TreeCmds.IsUnlockable(cid) then
+                    return cid
+                end
+            end
+            return nil
+        end
+
+        -- Check whether buying `price` would delay an imminent Area Gate unlock disproportionately
+        local function passesCoinDiscipline(nodeId, price)
+            if not reserveForArea then return true end
+            if coins - price >= nextZonePrice then return true end
+            -- Always allow core ultra-cheap speed / autoroll / hide-roll / initial luck bootstrap
+            if price <= 1500 and (nodeId <= 10 or nodeId == 100 or nodeId == 101 or nodeId == 102 or nodeId == 600 or nodeId == 601 or nodeId == 607 or nodeId == 900 or nodeId == 920 or nodeId == 921 or nodeId == 200 or nodeId == 201 or nodeId == 700 or nodeId == 703) then
+                return true
+            end
+            -- Do not spend on mid-upgrades if > 55% saved toward next Zone gate and upgrade costs > 15% of next Zone gate
+            if coins >= nextZonePrice * 0.55 and price > math.max(1500, nextZonePrice * 0.08) then
+                return false
+            end
+            return price <= nextZonePrice * 0.14
+        end
+
+        local pickedId = nil
+        local strategy = States.ChristmasRng.UpgradeStrategy or "Akıllı Progression Sırası (Önerilen)"
+
+        if strategy == "En Ucuzundan Hepsini Al" then
+            local bestPrice = math.huge
+            for id, node in pairs(TreeUtil.All()) do
+                if not node.Root and not TreeCmds.IsUnlocked(id) and TreeCmds.IsUnlockable(id) then
+                    local p = TreeCmds.Price(id)
+                    if p <= coins and p < bestPrice and passesCoinDiscipline(id, p) then
+                        bestPrice = p
+                        pickedId = id
+                    end
+                end
+            end
+        else
+            for _, targetId in ipairs(PROGRESSIVE_UPGRADE_ORDER) do
+                if not TreeCmds.IsUnlocked(targetId) then
+                    local buyId = firstBuyableInChain(targetId)
+                    if buyId then
+                        local p = TreeCmds.Price(buyId)
+                        if p <= coins and passesCoinDiscipline(buyId, p) then
+                            pickedId = buyId
+                            break
+                        end
+                    end
+                end
+            end
+        end
+
+        if not pickedId then return false end
+
+        local node = TreeUtil.Node(pickedId)
+        Cooldowns.LastUpgradeAt = now
+        local okU, success = pcall(TreeCmds.Unlock, pickedId)
+        if okU and success == true then
+            ctx.Runtime.Telemetry.UpgradesBought = (ctx.Runtime.Telemetry.UpgradesBought or 0) + 1
+            ctx.Runtime.Status.Event = string.format("Upgraded: %s", tostring(node and node.DisplayName or pickedId))
+            return true
+        end
+        return false
+    end
+
+    --------------------------------------------------------------------
+    -- 7. Auto Buy Season Pass Rewards ("Winter 2026")
+    --------------------------------------------------------------------
+    function XR.TryBuySeasonPassRewards()
+        if not States.ChristmasRng.AutoBuySeasonPassRewards or not Net.IsInChristmasRng() then
+            return false
+        end
+        local now = os.clock()
+        if now - (Cooldowns.LastPassBuyAt or 0) < (CONFIG.PassBuyCooldown or 1.1) then
+            return false
+        end
+
+        local M = Net.Mod
+        local EPUtil = M.Util_EventPass
+        if not EPUtil or not EPUtil.Current or not EPUtil.BuyingEnabled or not EPUtil.BuyingEnabled() then
+            return false
+        end
+
+        local passId = EPUtil.Current()
+        if not passId then return false end
+        local dir = EPUtil.Get and EPUtil.Get(passId)
+        if not dir then return false end
+
+        if not XR._passCache or (now - XR._passCacheAt) >= 4.0 then
+            local state = Net.NetworkInvoke("EventPass_Get", passId)
+            if type(state) == "table" then
+                XR._passCache = state
+                XR._passCacheAt = now
+            end
+        end
+
+        local state = XR._passCache
+        if not state or not state.Buying then return false end
+
+        local weekSet = EPUtil.WeekSet and EPUtil.WeekSet(dir, state.Week)
+        if not weekSet or type(weekSet.Tiers) ~= "table" then return false end
+
+        local stars = tonumber(state.Stars) or 0
+        local spent = tonumber(state.Spent) or 0
+        local owned = state.Owned or {}
+        local tierUnlock = (type(state.TierUnlock) == "table" and state.TierUnlock)
+            or (EPUtil.TierUnlock and EPUtil.TierUnlock(dir, weekSet))
+            or weekSet.TierUnlock
+            or dir.TierUnlock
+            or {}
+
+        local bestCard = nil
+        local bestScore = -1
+        for tierIdx, cards in ipairs(weekSet.Tiers) do
+            local reqSpent = tonumber(tierUnlock[tierIdx])
+            local tierOpen = (reqSpent ~= nil) and (spent >= reqSpent)
+            if reqSpent == nil and EPUtil.TierOpen then
+                tierOpen = EPUtil.TierOpen(dir, weekSet, tierIdx, spent)
+            end
+            if tierOpen and type(cards) == "table" then
+                for _, card in ipairs(cards) do
+                    local key = card.Key
+                    local cost = tonumber(card.Cost) or math.huge
+                    if key and not owned[key] and cost <= stars
+                        and not (EPUtil.ComingSoon and EPUtil.ComingSoon(card))
+                        and not (EPUtil.SoldOut and EPUtil.SoldOut(card)) then
+                        -- Higher tier rewards prioritized; within same tier, cheaper cost unlocks higher tiers faster!
+                        local score = tierIdx * 100000 - cost
+                        if score > bestScore then
+                            bestScore = score
+                            bestCard = card
+                        end
+                    end
+                end
+            end
+        end
+
+        if not bestCard then return false end
+
+        Cooldowns.LastPassBuyAt = now
+        local resOk = Net.NetworkInvoke("EventPass_Buy", passId, bestCard.Key, state.RewardWorld)
+        if resOk == true then
+            owned[bestCard.Key] = true
+            state.Stars = math.max(0, stars - (bestCard.Cost or 0))
+            state.Spent = spent + (bestCard.Cost or 0)
+            XR._passCacheAt = 0 -- force refresh soon
+            ctx.Runtime.Status.Event = "Season Pass Reward Bought: " .. tostring(bestCard.Key)
+            return true
+        end
+        return false
+    end
+
+    --------------------------------------------------------------------
+    -- 8. Auto Find Elf (Daily Spot 1..14 within ElfRange)
+    --------------------------------------------------------------------
+    function XR.TryFindElf()
+        if not States.ChristmasRng.AutoFindElf or not Net.IsInChristmasRng() then
+            return false
+        end
+        if Net.GetFFlag("ChristmasRng_ElfEnabled", true) ~= true then
+            return false
+        end
+        local now = os.clock()
+        if now - (Cooldowns.LastElfCheckAt or 0) < (CONFIG.ElfCheckCooldown or 5.0) then
+            return false
+        end
+
+        local M = Net.Mod
+        local ElfCmds = M.XR_Elf
+        local Types = M.ChristmasRng_Types
+        local World = getWorldMod()
+        if ElfCmds and ElfCmds.FoundToday and ElfCmds.FoundToday() then
+            return false
+        end
+
+        local inst = Net.GetChristmasRngInstance()
+        local model = Net.GetChristmasRngModel()
+        if not inst or not model or not Types or not Types.ATTR or not World then
+            return false
+        end
+
+        local spotAttr = inst:GetAttribute(Types.ATTR.ElfSpot or "ChristmasRngElfSpot")
+        if type(spotAttr) ~= "number" or spotAttr < 1 then
+            return false
+        end
+        local elfZone = inst:GetAttribute(Types.ATTR.ElfZone or "ChristmasRngElfZone")
+        local targetZone = (type(elfZone) == "number" and elfZone >= 1) and elfZone or 1
+        if targetZone >= 2 and not isZoneUnlocked(targetZone) then
+            return false
+        end
+
+        local spotInst = World.ElfSpot and World.ElfSpot(model, spotAttr)
+        local spotPos = Utils.getInstancePos(spotInst)
+        if not spotPos then return false end
+
+        Cooldowns.LastElfCheckAt = now
+        if not moveToChristmasZone(targetZone, spotPos, 9.0, function() return not States.ChristmasRng.AutoFindElf end) then
+            return false
+        end
+
+        local resOk = Net.InvokeChristmasRngCustom("ChristmasRng_ElfFind")
+        if resOk == true then
+            ctx.Runtime.Status.Event = string.format("Found Daily Elf (Spot #%d)!", spotAttr)
+            return true
+        end
+        return false
+    end
+
+    --------------------------------------------------------------------
+    -- 9 & 10. Auto Break Mega Chest & Auto Break Luck Chests
+    --------------------------------------------------------------------
+    local function attackActiveChest(chestData, isMega)
+        local M = Net.Mod
+        local PlayerPet = M.PlayerPet
+        local Types = M.ChristmasRng_Types
+        local ca = type(chestData.clientAttributes) == "table" and chestData.clientAttributes or {}
+        local chestZone = tonumber(ca.ChristmasRngZone) or (isMega and 1 or nil)
+        if not chestZone then
+            local ZUtil = M.Util_ChristmasRngZones
+            chestZone = (ZUtil and ZUtil.ZoneAt and ZUtil.ZoneAt(LocalPlayer, chestData.position)) or 1
+        end
+        if chestZone >= 2 and not isZoneUnlocked(chestZone) then
+            return false
+        end
+
+        local reach = tonumber(ca.ChristmasRngReach) or 16
+        local chestPos = chestData.position or Utils.getInstancePos(chestData.model)
+        if not chestPos then return false end
+
+        local standPos = computeChestStandPos(chestPos, chestZone, reach) or chestPos
+        local abortFn = function()
+            if isMega and not States.ChristmasRng.AutoBreakMegaChest then return true end
+            if (not isMega) and not States.ChristmasRng.AutoBreakLuckChests then return true end
+            if not Net.IsInChristmasRng() then return true end
+            local bf = M.BreakableFrontend
+            if bf and bf.Get and not bf.Get(chestData.uid) then return true end
+            return false
+        end
+
+        -- Must stand cleanly inside ring & reach BEFORE tapping or joining pets
+        local _, hrp = Utils.getCharacterParts()
+        if Net.GetChristmasRngZone() ~= chestZone or not hrp or Utils.flatDist(hrp.Position, chestPos) > (reach - 1.5) then
+            if not moveToChristmasZone(chestZone, standPos, math.max(4.5, reach - 3.0), abortFn) then
+                return false
+            end
+        end
+
+        -- Assign equipped pets onto chest safely via Breakables_JoinPetBulk (if not already targeting it)
+        local now = os.clock()
+        if PlayerPet and PlayerPet.GetByPlayer and ((XR._lastJoinedChestUid ~= chestData.uid) or (now - (Cooldowns.LastChestJoinAt or 0) >= 0.9)) then
+            local bulk = {}
+            local joinedAny = false
+            for _, pet in pairs(PlayerPet.GetByPlayer(LocalPlayer) or {}) do
+                pcall(function()
+                    local curTarget = pet.GetTarget and pet:GetTarget()
+                    if curTarget ~= chestData.model then
+                        if pet.SetAnchored then pet:SetAnchored(false) end
+                        if pet.SetTarget and chestData.model then pet:SetTarget(chestData.model) end
+                        if pet.euid then
+                            bulk[pet.euid] = chestData.uid
+                            joinedAny = true
+                        end
+                    end
+                end)
+            end
+            if joinedAny and next(bulk) then
+                Net.NetworkFire("Breakables_JoinPetBulk", bulk)
+            end
+            XR._lastJoinedChestUid = chestData.uid
+            Cooldowns.LastChestJoinAt = now
+        end
+
+        -- Player tap at <= legit CPS (8..16 CPS from Swift Taps enchant)
+        local cps = 8
+        if M.EnchantCmds and M.EnchantCmds.GetPower then
+            local okS, swift = pcall(M.EnchantCmds.GetPower, "Swift Taps")
+            if okS and type(swift) == "number" and swift > 0 then
+                cps = math.min(8 * (1 + swift / 100), 16)
+            end
+        end
+        local tapInterval = 1 / cps
+        if now - (Cooldowns.LastChestTapAt or 0) >= tapInterval then
+            Cooldowns.LastChestTapAt = now
+            if not Net.SignalFire("AutoClicker_Nearby", chestData.uid) then
+                Net.NetworkUnreliableFire("Breakables_PlayerDealDamage", chestData.uid)
+            end
+        end
+
+        ctx.Runtime.Status.Event = isMega
+            and "Breaking Mega RNG Chest!"
+            or string.format("Breaking Zone %d Luck Chest!", chestZone)
+        return true
+    end
+
+    function XR.FindActiveMegaChest()
+        if not Net.IsInChristmasRng() then return nil end
+        local BF = Net.Mod.BreakableFrontend
+        local Types = Net.Mod.ChristmasRng_Types
+        if not BF or not BF.AllByInstanceAndClass or not Types then return nil end
+        local ok, map = pcall(BF.AllByInstanceAndClass, "Chest")
+        if not ok or type(map) ~= "table" then return nil end
+        local megaId = Types.MEGA_CHEST or "Mega Rng Chest"
+        for _, brk in pairs(map) do
+            if type(brk) == "table" and brk.id == megaId and (tonumber(brk.health) or 1) > 0 and brk.model and brk.model.Parent then
+                return brk
+            end
+        end
+        return nil
+    end
+
+    function XR.FindBestActiveLuckChest()
+        if not Net.IsInChristmasRng() then return nil end
+        local BF = Net.Mod.BreakableFrontend
+        local Types = Net.Mod.ChristmasRng_Types
+        if not BF or not BF.AllByInstanceAndClass or not Types or not Types.IsLuckChest then return nil end
+        local ok, map = pcall(BF.AllByInstanceAndClass, "Chest")
+        if not ok or type(map) ~= "table" then return nil end
+
+        local bestBrk, bestZone = nil, -1
+        for _, brk in pairs(map) do
+            if type(brk) == "table" and Types.IsLuckChest(brk.id) and (tonumber(brk.health) or 1) > 0 and brk.model and brk.model.Parent then
+                local ca = type(brk.clientAttributes) == "table" and brk.clientAttributes or {}
+                local z = tonumber(ca.ChristmasRngZone) or 2
+                if isZoneUnlocked(z) and z > bestZone then
+                    bestZone = z
+                    bestBrk = brk
+                end
+            end
+        end
+        return bestBrk
+    end
+
+    function XR.TryBreakMegaChest()
+        if not States.ChristmasRng.AutoBreakMegaChest or not Net.IsInChristmasRng() then
+            return false
+        end
+        local mega = XR.FindActiveMegaChest()
+        if not mega then return false end
+        return attackActiveChest(mega, true)
+    end
+
+    function XR.TryBreakLuckChests()
+        if not States.ChristmasRng.AutoBreakLuckChests or not Net.IsInChristmasRng() then
+            return false
+        end
+        local luck = XR.FindBestActiveLuckChest()
+        if not luck then return false end
+        return attackActiveChest(luck, false)
+    end
+
+    --------------------------------------------------------------------
+    -- Helper: Ranked Inventory Pets for Stations vs Selling
+    --------------------------------------------------------------------
+    local function getRankedStationPets()
+        local M = Net.Mod
+        local Inv = M.InventoryCmds
+        local StationsUtil = M.Util_ChristmasRngStations
+        local DmgMod = M.RngInstanceDamage
+        if not Inv or not Inv.Container or not StationsUtil or not StationsUtil.CanStation then
+            return {}
+        end
+        local container = Inv.Container()
+        if not container then return {} end
+
+        local bestRefDmg = (StationsUtil.BestDamage and StationsUtil.BestDamage(LocalPlayer)) or 0
+        local list = {}
+        for uid, item in pairs(container:All() or {}) do
+            if item.IsA and item:IsA("Pet") then
+                local okC, canSt = pcall(StationsUtil.CanStation, item)
+                if okC and canSt == true then
+                    local dmg = 1
+                    if DmgMod and DmgMod.Compute then
+                        local okD, d = pcall(DmgMod.Compute, item, bestRefDmg)
+                        if okD and type(d) == "number" then dmg = d end
+                    end
+                    if item.GetExclusiveLevel and item:GetExclusiveLevel() == 4 then
+                        dmg = math.max(dmg, bestRefDmg * (StationsUtil.HUGE_STATION_SHARE or 0.8))
+                    end
+                    local locked = item.IsLocked and item:IsLocked() or false
+                    local amt = (item.GetAmount and item:GetAmount()) or 1
+                    local isChase = (item.IsHuge and item:IsHuge()) or (item.IsTitanic and item:IsTitanic()) or (item.IsGargantuan and item:IsGargantuan())
+                    table.insert(list, {
+                        uid = uid,
+                        item = item,
+                        dmg = dmg,
+                        amt = amt,
+                        locked = locked,
+                        isChase = isChase == true,
+                    })
+                end
+            end
+        end
+
+        -- Sort strongest first; prefer unlocked / high damage so best pets go into highest zone!
+        table.sort(list, function(a, b)
+            if a.dmg ~= b.dmg then return a.dmg > b.dmg end
+            return tostring(a.uid) < tostring(b.uid)
+        end)
+        return list
+    end
+
+    --------------------------------------------------------------------
+    -- 11. Auto Place Best Pets In Stations
+    --------------------------------------------------------------------
+    function XR.TryPlaceBestPetsInStations()
+        if not States.ChristmasRng.AutoPlaceBestPetsInStations or not Net.IsInChristmasRng() then
+            return false
+        end
+        if Net.GetFFlag("ChristmasRng_StationsEnabled", true) ~= true then
+            return false
+        end
+        local now = os.clock()
+        if now - (Cooldowns.LastStationPutAt or 0) < (CONFIG.StationPutCooldown or 3.0) then
+            return false
+        end
+
+        local M = Net.Mod
+        local StationsUtil = M.Util_ChristmasRngStations
+        local save = Net.GetSave()
+        if not StationsUtil or not save or type(save.ChristmasRng) ~= "table" then
+            return false
+        end
+        local stationsSave = type(save.ChristmasRng.Stations) == "table" and save.ChristmasRng.Stations or {}
+        local bestRefDmg = StationsUtil.BestDamage and StationsUtil.BestDamage(LocalPlayer) or 0
+
+        local rankedBag = getRankedStationPets()
+        if #rankedBag == 0 then return false end
+
+        local World = getWorldMod()
+        local bagIdx = 1
+
+        -- Fill / upgrade Zones from highest unlocked to lowest (5 -> 4 -> 3 -> 2)
+        for z = 5, 2, -1 do
+            if isZoneUnlocked(z) then
+                local rec = stationsSave[StationsUtil.Key(z)]
+                local maxSlots = StationsUtil.Slots(LocalPlayer, z)
+                local usedSlots = StationsUtil.Used(rec)
+
+                -- Find weakest currently stationed entry if zone is full & auto-swap is enabled
+                local weakestEntry = nil
+                local weakestFactor = math.huge
+                if rec and type(rec.Entries) == "table" then
+                    for entryId, entry in pairs(rec.Entries) do
+                        if type(entry) == "table" then
+                            local f = StationsUtil.PetFactor(entry.Pet, z, bestRefDmg)
+                            if f < weakestFactor then
+                                weakestFactor = f
+                                weakestEntry = { id = entryId, factor = f }
+                            end
+                        end
+                    end
+                end
+
+                local freeSlots = math.max(0, maxSlots - usedSlots)
+                if freeSlots > 0 and rankedBag[bagIdx] then
+                    local uidsToPut = {}
+                    while freeSlots > 0 and rankedBag[bagIdx] do
+                        table.insert(uidsToPut, rankedBag[bagIdx].uid)
+                        bagIdx = bagIdx + 1
+                        freeSlots = freeSlots - 1
+                    end
+                    if #uidsToPut > 0 then
+                        local model = Net.GetChristmasRngModel()
+                        local st = model and World and World.StationName and model:FindFirstChild(World.StationName(z), true)
+                        local stPos = Utils.getInstancePos(st)
+                        if stPos then
+                            if not moveToChristmasZone(z, stPos, 18.0, function() return not States.ChristmasRng.AutoPlaceBestPetsInStations end) then
+                                return false
+                            end
+                        end
+                        Cooldowns.LastStationPutAt = os.clock()
+                        local resOk = Net.InvokeChristmasRngCustom("ChristmasRng_StationPut", z, uidsToPut)
+                        if resOk == true then
+                            ctx.Runtime.Status.Event = string.format("Placed %d Pet(s) in Zone %d Station!", #uidsToPut, z)
+                            return true
+                        end
+                    end
+                elseif States.ChristmasRng.AutoSwapWeakerStationPets and weakestEntry and rankedBag[1] then
+                    -- Check if strongest bag pet beats the weakest stationed pet meaningfully (+0.05 factor)
+                    local candidate = rankedBag[1]
+                    local okF, candFactor = pcall(function()
+                        local data = candidate.item.SaveData and candidate.item:SaveData() or nil
+                        return data and StationsUtil.PetFactor(data, z, bestRefDmg) or 0
+                    end)
+                    if okF and type(candFactor) == "number" and candFactor > weakestEntry.factor + 0.05 then
+                        local model = Net.GetChristmasRngModel()
+                        local st = model and World and World.StationName and model:FindFirstChild(World.StationName(z), true)
+                        local stPos = Utils.getInstancePos(st)
+                        if stPos then
+                            if not moveToChristmasZone(z, stPos, 18.0, function() return not States.ChristmasRng.AutoPlaceBestPetsInStations end) then
+                                return false
+                            end
+                        end
+                        Cooldowns.LastStationPutAt = os.clock()
+                        local pullOk = Net.InvokeChristmasRngCustom("ChristmasRng_StationPull", z, weakestEntry.id)
+                        if pullOk == true then
+                            ctx.Runtime.Status.Event = string.format("Pulled weaker Zone %d Station pet for upgrade", z)
+                            return true
+                        end
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    --------------------------------------------------------------------
+    -- 12. Auto Claim Stations
+    --------------------------------------------------------------------
+    function XR.TryClaimStations()
+        if not States.ChristmasRng.AutoClaimStations or not Net.IsInChristmasRng() then
+            return false
+        end
+        if Net.GetFFlag("ChristmasRng_StationsEnabled", true) ~= true then
+            return false
+        end
+        local now = os.clock()
+        if now - (Cooldowns.LastStationClaimAt or 0) < (CONFIG.StationClaimCooldown or 6.0) then
+            return false
+        end
+
+        local M = Net.Mod
+        local StationsUtil = M.Util_ChristmasRngStations
+        local save = Net.GetSave()
+        if not StationsUtil or not save or type(save.ChristmasRng) ~= "table" then
+            return false
+        end
+        local stationsSave = type(save.ChristmasRng.Stations) == "table" and save.ChristmasRng.Stations or {}
+        local serverNow = workspace:GetServerTimeNow()
+        local minItems = math.max(1, tonumber(States.ChristmasRng.StationClaimMinItems) or 1)
+        local curZone = Net.GetChristmasRngZone()
+
+        -- Prefer claiming current zone first to minimize travel, then unlocked zones 2..5
+        local zoneOrder = {}
+        if curZone >= 2 and curZone <= 5 then
+            table.insert(zoneOrder, curZone)
+        end
+        for z = 2, 5 do
+            if z ~= curZone then
+                table.insert(zoneOrder, z)
+            end
+        end
+
+        local World = getWorldMod()
+        local model = Net.GetChristmasRngModel()
+
+        for _, z in ipairs(zoneOrder) do
+            if isZoneUnlocked(z) then
+                local rec = stationsSave[StationsUtil.Key(z)]
+                if rec then
+                    local okI, ing, rolls = pcall(StationsUtil.Integrate, rec, StationsUtil.Rates(LocalPlayer, rec, z), serverNow)
+                    if okI and (math.floor(ing or 0) >= minItems or math.floor(rolls or 0) >= minItems) then
+                        local st = model and World and World.StationName and model:FindFirstChild(World.StationName(z), true)
+                        local pad = st and World.COLLECT_PAD and st:FindFirstChild(World.COLLECT_PAD)
+                        local targetPos = Utils.getInstancePos(pad) or Utils.getInstancePos(st)
+                        if targetPos then
+                            if not moveToChristmasZone(z, targetPos, 10.0, function() return not States.ChristmasRng.AutoClaimStations end) then
+                                return false
+                            end
+                        end
+                        Cooldowns.LastStationClaimAt = os.clock()
+                        local resOk = Net.InvokeChristmasRngCustom("ChristmasRng_StationClaim", z)
+                        if resOk == true then
+                            ctx.Runtime.Telemetry.StationsClaimed = (ctx.Runtime.Telemetry.StationsClaimed or 0) + 1
+                            ctx.Runtime.Status.Event = string.format("Claimed Zone %d Station!", z)
+                            return true
+                        end
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    --------------------------------------------------------------------
+    -- 13. Auto Craft Christmas Potions
+    --------------------------------------------------------------------
+    function XR.TryCraftChristmasPotions()
+        if not States.ChristmasRng.AutoCraftChristmasPotions or not Net.IsInChristmasRng() then
+            return false
+        end
+        local now = os.clock()
+        if now - (Cooldowns.LastPotionCraftAt or 0) < (CONFIG.PotionCraftCooldown or 1.4) then
+            return false
+        end
+
+        local M = Net.Mod
+        local Directory = M.Directory
+        local TreeCmds = M.ChristmasRngTreeCmds
+        local FFlags = M.FFlags
+        local HttpService = ctx.Roblox.HttpService
+        local dirMachine = Directory and Directory.HalloweenCraftingMachines and rawget(Directory.HalloweenCraftingMachines, "ChristmasRngPotions")
+        if not dirMachine or type(dirMachine.Recipes) ~= "table" then return false end
+
+        local World = getWorldMod()
+        local potPos = World and World.MACHINE and getMachinePos(World.MACHINE.Potions)
+
+        -- 1. Check queue for ready crafts to claim
+        if not XR._craftQueueCache or (now - XR._craftQueueAt) >= 1.5 then
+            local qRes = Net.NetworkInvoke("HalloweenCraftingMachine_GetQueue")
+            if type(qRes) == "table" then
+                XR._craftQueueCache = qRes
+                XR._craftQueueAt = now
+            end
+        end
+
+        local queue = XR._craftQueueCache or {}
+        local queuedRecipes = {}
+        for _, q in ipairs(queue) do
+            if type(q) == "table" and q.MachineId == dirMachine._id then
+                if q.RecipeIndex then
+                    queuedRecipes[q.RecipeIndex] = true
+                end
+                if (tonumber(q.Remaining) or 1) <= 0 and q.UID then
+                    if potPos and not moveToChristmasZone(1, potPos, 16.0, function() return not States.ChristmasRng.AutoCraftChristmasPotions end) then
+                        return false
+                    end
+                    Cooldowns.LastPotionCraftAt = os.clock()
+                    local clOk = Net.NetworkInvoke("HalloweenCraftingMachine_Claim", q.UID)
+                    if clOk == true then
+                        XR._craftQueueAt = 0
+                        ctx.Runtime.Status.Event = "Claimed crafted Christmas Potion!"
+                        return true
+                    end
+                end
+            end
+        end
+
+        -- 2. Start highest-tier unlocked craft for selected potion perks (T3 -> T2 -> T1)
+        local selectedPerks = Utils.arrayToSet(States.ChristmasRng.SelectedCraftPotions or {})
+        local Types = M.ChristmasRng_Types
+        local perkByItemId = {}
+        if Types and Types.PERK_POTIONS then
+            for perkName, pId in pairs(Types.PERK_POTIONS) do
+                perkByItemId[pId] = perkName
+            end
+        end
+
+        local craftRatio = { 3, 4, 5 }
+        local rawRatio = Net.GetFFlag("ChristmasRng_CraftRatio", "[3,4,5]")
+        if type(rawRatio) == "string" then
+            local okD, dec = pcall(HttpService.JSONDecode, HttpService, rawRatio)
+            if okD and type(dec) == "table" and #dec >= 3 then craftRatio = dec end
+        end
+
+        local batchCap = 1
+        if dirMachine.Batch then
+            local okB, b = pcall(dirMachine.Batch, nil)
+            if okB and type(b) == "number" and b >= 1 then
+                batchCap = math.floor(b)
+            end
+        end
+
+        -- Build candidates sorted highest Tier first (so Tier 3 crafts before Tier 2 before Tier 1)
+        local candidates = {}
+        for idx, rec in ipairs(dirMachine.Recipes) do
+            if not queuedRecipes[idx] and rec.Result and rec.Ingredients then
+                local rId = rec.Result:GetId()
+                local perkName = perkByItemId[rId]
+                local tier = (rec.Result.GetTier and rec.Result:GetTier()) or 1
+                if not perkName or selectedPerks[perkName] then
+                    local unlocked = (rec.RequiredUpgradeId == nil) or (TreeCmds and TreeCmds.IsUnlocked and TreeCmds.IsUnlocked(rec.RequiredUpgradeId))
+                    if unlocked then
+                        table.insert(candidates, { idx = idx, rec = rec, tier = tier, perkName = perkName or rId })
+                    end
+                end
+            end
+        end
+        table.sort(candidates, function(a, b)
+            if a.tier ~= b.tier then return a.tier > b.tier end
+            return a.idx < b.idx
+        end)
+
+        for _, c in ipairs(candidates) do
+            local maxBatch = batchCap
+            local okReady = true
+            for _, ing in ipairs(c.rec.Ingredients) do
+                local reqAmt = tonumber(ing.Amount) or 1
+                if ing.AmountIndex and craftRatio[ing.AmountIndex] then
+                    reqAmt = tonumber(craftRatio[ing.AmountIndex]) or reqAmt
+                elseif ing.FFlag then
+                    reqAmt = Net.GetNumberFFlag(ing.FFlag, reqAmt)
+                end
+                reqAmt = math.max(1, math.ceil(reqAmt))
+                if not c.rec.DisableUpgradesEffectPrice and not ing.NoDiscount and dirMachine.IngredientAmount then
+                    local okIA, discAmt = pcall(dirMachine.IngredientAmount, nil, reqAmt)
+                    if okIA and type(discAmt) == "number" and discAmt > 0 then
+                        reqAmt = math.max(1, math.ceil(discAmt))
+                    end
+                end
+                local cloned = ing.Item:Clone()
+                local have = (cloned.CountAny and cloned:CountAny()) or 0
+                if have < reqAmt then
+                    okReady = false
+                    break
+                end
+                maxBatch = math.min(maxBatch, math.floor(have / reqAmt))
+            end
+
+            if okReady and maxBatch >= 1 then
+                if potPos and not moveToChristmasZone(1, potPos, 16.0, function() return not States.ChristmasRng.AutoCraftChristmasPotions end) then
+                    return false
+                end
+                Cooldowns.LastPotionCraftAt = os.clock()
+                local batchArg = (maxBatch > 1) and maxBatch or nil
+                local stOk = Net.NetworkInvoke("HalloweenCraftingMachine_StartCraft", dirMachine._id, c.idx, batchArg)
+                if stOk == true then
+                    XR._craftQueueAt = 0
+                    ctx.Runtime.Status.Event = string.format("Crafting %dx %s T%d", maxBatch, c.perkName, c.tier)
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    --------------------------------------------------------------------
+    -- 14. Auto Use Christmas Potions (Skips When Current Zone Weather Is Stronger!)
+    --------------------------------------------------------------------
+    function XR.TryUseChristmasPotions()
+        if not States.ChristmasRng.AutoUseChristmasPotions or not Net.IsInChristmasRng() then
+            return false
+        end
+        local now = os.clock()
+        if now - (Cooldowns.LastPotionUseAt or 0) < (CONFIG.PotionUseCooldown or 2.0) then
+            return false
+        end
+
+        local M = Net.Mod
+        local Perks = M.Util_ChristmasRngPerks
+        local Types = M.ChristmasRng_Types
+        local ConsumableItem = M.ConsumableItem
+        local ConsumableCmds = M.ConsumableCmds
+        local Inv = M.InventoryCmds
+        if not Perks or not Types or not Types.PERK_POTIONS or not ConsumableItem or not ConsumableCmds or not Inv then
+            return false
+        end
+
+        local container = Inv.Container and Inv.Container()
+        if not container then return false end
+
+        local selectedUse = Utils.arrayToSet(States.ChristmasRng.SelectedUsePotions or {})
+        local skipWeather = (States.ChristmasRng.SkipPotionDuringStrongerWeather ~= false)
+
+        for _, perkName in ipairs(PERK_LIST) do
+            if selectedUse[perkName] then
+                local itemId = Types.PERK_POTIONS[perkName]
+                local activeTier = 0
+                if Perks.PotionTier then
+                    local okT, t = pcall(Perks.PotionTier, LocalPlayer, perkName)
+                    if okT and type(t) == "number" then activeTier = t end
+                end
+
+                if activeTier == 0 then
+                    -- Find best available tier in inventory (3 -> 2 -> 1)
+                    local bestItem, bestTier = nil, 0
+                    for _, item in pairs(container:All() or {}) do
+                        if item.IsA and item:IsA("Consumable") and item:GetId() == itemId then
+                            local tr = (item.GetTier and item:GetTier()) or 1
+                            local unlocked = true
+                            local nId = Perks.Node and Perks.Node(perkName, tr)
+                            if nId and M.ChristmasRngTreeCmds and M.ChristmasRngTreeCmds.IsUnlocked then
+                                unlocked = M.ChristmasRngTreeCmds.IsUnlocked(nId) == true
+                            end
+                            if unlocked and tr > bestTier then
+                                bestTier = tr
+                                bestItem = item
+                            end
+                        end
+                    end
+
+                    if bestItem then
+                        local weatherStronger = false
+                        if skipWeather and Perks.Weather and Perks.Power then
+                            local okW, wMult = pcall(Perks.Weather, LocalPlayer, perkName)
+                            local okP, pMult = pcall(Perks.Power, perkName, bestTier)
+                            if okW and okP and type(wMult) == "number" and type(pMult) == "number" and wMult >= pMult and wMult > 1 then
+                                weatherStronger = true
+                            end
+                        end
+
+                        if not weatherStronger then
+                            Cooldowns.LastPotionUseAt = os.clock()
+                            local okUse, usedOk = pcall(ConsumableCmds.Consume, bestItem, 1)
+                            if okUse and usedOk == true then
+                                ctx.Runtime.Status.Event = string.format("Used %s (Tier %d)", tostring(itemId), bestTier)
+                                return true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    --------------------------------------------------------------------
+    -- 15. Auto Sell Pets To Pet Merchant (Within 20 Studs + Reserves Best Pets!)
+    --------------------------------------------------------------------
+    function XR.TrySellPetsMerchant()
+        if not States.ChristmasRng.AutoSellPetsMerchant or not Net.IsInChristmasRng() then
+            return false
+        end
+        if Net.GetFFlag("ChristmasRng_PetMerchantEnabled", true) ~= true then
+            return false
+        end
+        local now = os.clock()
+        local minCD = math.max(CONFIG.MerchantSellCooldown or 6.4, Net.GetNumberFFlag("ChristmasRng_SellCooldown", 6) + 0.4)
+        if now - (Cooldowns.LastMerchantSellAt or 0) < minCD then
+            return false
+        end
+
+        local M = Net.Mod
+        local MerchantUtil = M.Util_ChristmasRngMerchant
+        local Inv = M.InventoryCmds
+        local DmgMod = M.RngInstanceDamage
+        if not MerchantUtil or not Inv or not Inv.Container then return false end
+        local container = Inv.Container()
+        if not container then return false end
+
+        local StationsUtil = M.Util_ChristmasRngStations
+        local bestRefDmg = (StationsUtil and StationsUtil.BestDamage and StationsUtil.BestDamage(LocalPlayer)) or 0
+        local rankedAll = {}
+        local hasAnySellable = false
+
+        for uid, item in pairs(container:All() or {}) do
+            if item.IsA and item:IsA("Pet") then
+                local amt = (item.GetAmount and item:GetAmount()) or 1
+                local isChase = (item.IsHuge and item:IsHuge()) or (item.IsTitanic and item:IsTitanic()) or (item.IsGargantuan and item:IsGargantuan())
+                local isLocked = item.IsLocked and item:IsLocked() or false
+                local dmg = 0
+                if DmgMod and DmgMod.Compute then
+                    local okD, d = pcall(DmgMod.Compute, item, bestRefDmg)
+                    if okD and type(d) == "number" then dmg = d end
+                end
+                if item.GetExclusiveLevel and item:GetExclusiveLevel() == 4 and StationsUtil then
+                    dmg = math.max(dmg, bestRefDmg * (StationsUtil.HUGE_STATION_SHARE or 0.8))
+                end
+
+                local okRef, refusal = pcall(MerchantUtil.Refusal, item)
+                local okP, priceEach = pcall(MerchantUtil.Price, item)
+                local isSellable = (not isChase) and (not isLocked) and okRef and (refusal == nil) and okP and type(priceEach) == "number" and priceEach > 0
+                local canCountAsStrong = isSellable
+                if not canCountAsStrong and StationsUtil and StationsUtil.CanStation then
+                    local okCS, cs = pcall(StationsUtil.CanStation, item)
+                    canCountAsStrong = okCS and (cs == true)
+                end
+
+                if isSellable then
+                    hasAnySellable = true
+                end
+                if isSellable or canCountAsStrong then
+                    table.insert(rankedAll, {
+                        uid = uid,
+                        item = item,
+                        amt = amt,
+                        price = (isSellable and priceEach) or 0,
+                        dmg = dmg,
+                        sellable = isSellable,
+                    })
+                end
+            end
+        end
+
+        if not hasAnySellable or #rankedAll == 0 then return false end
+
+        -- Sort strongest damage first across ALL CanStation pets (Huges/locked/old pets fill reserve slots BEFORE 5-coin fodder!)
+        table.sort(rankedAll, function(a, b)
+            if a.dmg ~= b.dmg then return a.dmg > b.dmg end
+            return a.price > b.price
+        end)
+
+        local unlockedStationSlots = 0
+        if StationsUtil and StationsUtil.Slots then
+            for z = 2, 5 do
+                if isZoneUnlocked(z) then
+                    unlockedStationSlots = unlockedStationSlots + (StationsUtil.Slots(LocalPlayer, z) or 0)
+                end
+            end
+        end
+        local highestZone = getHighestUnlockedZone()
+
+        local mode = States.ChristmasRng.SellPetsMode or "Akıllı (En Güçlü 32 Pet + Nadir Koru)"
+        local reserveUnits = 32
+        if mode == "En Güçlü 8 Peti Koru (Agresif)" then
+            reserveUnits = 8
+        elseif mode == "En Güçlü 16 Peti Koru" then
+            reserveUnits = 16
+        elseif mode == "Hepsini Sat (Sadece Kilitsiz Çantadakiler)" then
+            reserveUnits = 0
+        else
+            -- Smart zero-to-max reserve: keep 6 strongest in Zone 1 (0 Stations) for chests;
+            -- once Zone 2..5 Stations unlock, reserve enough strong pets for all Stations + combat team.
+            if highestZone <= 1 and unlockedStationSlots == 0 then
+                reserveUnits = 6
+            else
+                reserveUnits = math.max(tonumber(States.ChristmasRng.ReserveBestPetUnits) or 32, unlockedStationSlots + 8)
+            end
+        end
+
+        local sellPayload = {}
+        local sellCoinEst = 0
+        local sellTotalUnits = 0
+        local maxCoinsPerMinute = Net.GetNumberFFlag("ChristmasRng_SellPerMinute", 10000000)
+        local keptSoFar = 0
+
+        for _, rec in ipairs(rankedAll) do
+            local qty = rec.amt
+            if keptSoFar < reserveUnits then
+                local needReserve = reserveUnits - keptSoFar
+                if qty <= needReserve then
+                    keptSoFar = keptSoFar + qty
+                    qty = 0
+                else
+                    keptSoFar = reserveUnits
+                    qty = qty - needReserve
+                end
+            end
+
+            if rec.sellable and qty > 0 then
+                local maxByRate = math.floor(math.max(0, maxCoinsPerMinute - sellCoinEst) / math.max(1, rec.price))
+                local take = math.min(qty, maxByRate)
+                if take >= 1 then
+                    sellPayload[rec.uid] = take
+                    sellTotalUnits = sellTotalUnits + take
+                    sellCoinEst = sellCoinEst + take * rec.price
+                end
+            end
+        end
+
+        if sellTotalUnits <= 0 or not next(sellPayload) then
+            return false
+        end
+
+        local World = getWorldMod()
+        local merchPos = World and World.MACHINE and getMachinePos(World.MACHINE.PetMerchant)
+        if merchPos then
+            local range = math.max(8, Net.GetNumberFFlag("ChristmasRng_SellRange", 20) - 4)
+            if not moveToChristmasZone(1, merchPos, range, function() return not States.ChristmasRng.AutoSellPetsMerchant end) then
+                return false
+            end
+        end
+
+        Cooldowns.LastMerchantSellAt = os.clock()
+        local resOk = Net.InvokeChristmasRngCustom("ChristmasRng_SellPets", sellPayload)
+        if resOk == true then
+            ctx.Runtime.Telemetry.PetsSold = (ctx.Runtime.Telemetry.PetsSold or 0) + sellTotalUnits
+            ctx.Runtime.Status.Event = string.format("Sold %d Pets (+%s Coins)!", sellTotalUnits, Utils.formatCompact(sellCoinEst))
+            return true
+        end
+        return false
+    end
+
+    --------------------------------------------------------------------
+    -- 16. Auto Teleport To Best Christmas Area (Weather-Aware Idle)
+    --------------------------------------------------------------------
+    function XR.TryTeleportBestArea()
+        if not States.ChristmasRng.AutoTeleportBestArea or not Net.IsInChristmasRng() then
+            return false
+        end
+        local now = os.clock()
+        if now - (Cooldowns.LastTeleportBestAt or 0) < (CONFIG.TeleportBestCooldown or 2.0) then
+            return false
+        end
+
+        local M = Net.Mod
+        local Weather = M.Util_ChristmasRngWeather
+        local mode = States.ChristmasRng.BestAreaMode or "Weather Akıllı (En İyi Açık)"
+        local targetZone = 1
+
+        if mode == "Hub (Bölge 1 / Makineler)" then
+            targetZone = 1
+        elseif mode == "En Yüksek Açık Bölge" then
+            targetZone = getHighestUnlockedZone()
+        else
+            -- Weather Akıllı: check unlocked zones 2..5 for currently active Weather buff!
+            local serverNow = workspace:GetServerTimeNow()
+            local activeWeatherZone = nil
+            if Weather and Weather.Active then
+                for z = 5, 2, -1 do
+                    if isZoneUnlocked(z) then
+                        local okW, isAct = pcall(Weather.Active, z, serverNow)
+                        if okW and isAct then
+                            activeWeatherZone = z
+                            break
+                        end
+                    end
+                end
+            end
+            targetZone = activeWeatherZone or getHighestUnlockedZone()
+        end
+
+        local targetPos = getZoneSafePos(targetZone)
+        if not targetPos then return false end
+
+        local _, hrp = Utils.getCharacterParts()
+        if Net.GetChristmasRngZone() == targetZone and hrp and Utils.flatDist(hrp.Position, targetPos) <= 14.0 then
+            ctx.Runtime.Status.Event = string.format("At Best Area (Zone %d)", targetZone)
+            return false
+        end
+
+        Cooldowns.LastTeleportBestAt = now
+        if moveToChristmasZone(targetZone, targetPos, 10.0, function() return not States.ChristmasRng.AutoTeleportBestArea end) then
+            ctx.Runtime.Status.Event = string.format("Moved to Best Area (Zone %d)", targetZone)
+            return true
+        end
+        return false
+    end
+
+    XR.GetHighestUnlockedZone = getHighestUnlockedZone
+    XR.GetNextLockedZone = getNextLockedZone
+    XR.IsZoneUnlocked = isZoneUnlocked
+
+    ctx.ChristmasRng = XR
+    return XR
+end
+
+return ChristmasRngSystem

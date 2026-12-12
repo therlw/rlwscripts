@@ -1,11 +1,11 @@
 -- src/Systems/Optimization/PumpkinOptimizer.lua
--- Event-Aware Reversible & RAM-Freeing Optimizer ("Optimize Squishy Trading")
--- When inside Squishy Trading (MysteryStore) and enabled:
---   1. Frees RAM by scrubbing foreign players' store plot decor, foreign breakables & lights/shadows,
---      while keeping walkable plaza floors, StockPad, LevelButtons, Booth, Plinths & BreakArea intact.
---   2. Hides plaza lamps, animated water transparency & leaderboard displays inside Active.MysteryStore.
---   3. Parks unused Spawn/Main-world map bloat (PSX Portal, Ornaments, Border, etc.) & restores on exit.
---   4. Purges __DEBRIS (ParticleHost_*, flashes, confetti), Lighting post-FX, and other players' avatars/pets.
+-- Event-Aware Reversible & RAM-Freeing Optimizer ("Optimize Christmas RNG")
+-- When inside ChristmasRng and enabled:
+--   1. Hides heavy decorative map props, borders, lighting/post-FX, particles & leaderboards inside Active.ChristmasRng,
+--      while preserving ZONE_GROUND, collision floors, INTERACT (Portals, Gates, Machines, ElfSpots, LuckChests),
+--      Teleports, BREAK_ZONES, and BREAKABLE_SPAWNS intact.
+--   2. Parks unused Main-world map bloat (PSX Portal, Ornaments, Border, etc.) & restores cleanly on exit.
+--   3. Purges __DEBRIS (ChristmasRngSnowstorm, ParticleHost_*, flashes, confetti) & hides other players' avatars/pets.
 
 local PumpkinOptimizer = {}
 
@@ -45,9 +45,10 @@ function PumpkinOptimizer.Init(ctx)
     }
 
     local FLASH_NAMES = {
-        SquishyFxFlash = true,
         WildSpawnDust = true,
         Confetti = true,
+        ChristmasRngSnowstorm = true,
+        ChristmasRngStationLoot = true,
     }
 
     local MAIN_WORLD_PARK_TARGETS = {
@@ -253,7 +254,8 @@ function PumpkinOptimizer.Init(ctx)
             return false
         end
         if FLASH_NAMES[name] or name:find("ParticleHost", 1, true) or name:find("Confetti", 1, true)
-            or name:find("Flash", 1, true) or name:find("Shockwave", 1, true) or name:find("Feathers", 1, true) then
+            or name:find("Flash", 1, true) or name:find("Shockwave", 1, true) or name:find("Feathers", 1, true)
+            or name:find("ChristmasRngSnowstorm", 1, true) or name:find("ChristmasRngStationLoot", 1, true) then
             return true
         end
         return d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam")
@@ -271,7 +273,8 @@ function PumpkinOptimizer.Init(ctx)
             return
         end
         if FLASH_NAMES[name] or name:find("ParticleHost", 1, true) or name:find("Confetti", 1, true)
-            or name:find("Flash", 1, true) or name:find("Shockwave", 1, true) or name:find("Feathers", 1, true) then
+            or name:find("Flash", 1, true) or name:find("Shockwave", 1, true) or name:find("Feathers", 1, true)
+            or name:find("ChristmasRngSnowstorm", 1, true) or name:find("ChristmasRngStationLoot", 1, true) then
             if d:FindFirstChild("Aura", true) then return end
             local cnt = #d:GetDescendants() + 1
             if pcall(function() d:Destroy() end) then
@@ -293,7 +296,7 @@ function PumpkinOptimizer.Init(ctx)
     local function purgeDebrisAndLighting()
         if not Optimizer.Enabled then return end
         for _, child in ipairs(Lighting:GetChildren()) do
-            if FLASH_NAMES[child.Name] or child.Name:find("SquishyFx", 1, true) then
+            if FLASH_NAMES[child.Name] then
                 pcall(function() child:Destroy() end)
                 trackDestroyed(1)
             elseif child:IsA("PostEffect") or child:IsA("Atmosphere") then
@@ -373,265 +376,11 @@ function PumpkinOptimizer.Init(ctx)
         end
     end
 
-    local function isForeignPlotBreakable(model, myPlotCF, myPlotSize, myPlotSuffix)
-        if not model then return false end
-        if model:GetAttribute("ParentID") ~= "MysteryStore" then return false end
-        if model:GetAttribute("OwnerUsername") == LocalPlayer.Name then return false end
-
-        local areaId = model:GetAttribute("AreaID")
-        if type(areaId) == "string" and myPlotSuffix and areaId:sub(-#myPlotSuffix) == myPlotSuffix then
-            return false
+    local function clearWatchers(list)
+        for _, conn in ipairs(list) do
+            pcall(function() conn:Disconnect() end)
         end
-
-        if myPlotCF and myPlotSize then
-            local okPos, pivot = pcall(model.GetPivot, model)
-            if okPos and pivot then
-                if pivot.Position.Magnitude < 10 then
-                    return false
-                end
-                local rel = myPlotCF:PointToObjectSpace(pivot.Position)
-                local half = myPlotSize * 0.5
-                if math.abs(rel.X) <= (half.X + 8) and math.abs(rel.Z) <= (half.Z + 8) then
-                    return false
-                end
-                return true
-            end
-        end
-        return false
-    end
-
-    local function getCachedPlotBox()
-        local myPlot = Net.GetPlotModel()
-        if not myPlot then return nil, nil, nil, nil end
-        local suffix = "_" .. myPlot.Name
-        if Optimizer._cachedPlotModel == myPlot and Optimizer._cachedPlotCF and Optimizer._cachedPlotSize then
-            return myPlot, suffix, Optimizer._cachedPlotCF, Optimizer._cachedPlotSize
-        end
-        local okBox, myCF, mySize = pcall(myPlot.GetBoundingBox, myPlot)
-        if okBox and myCF and mySize then
-            Optimizer._cachedPlotModel = myPlot
-            Optimizer._cachedPlotCF = myCF
-            Optimizer._cachedPlotSize = mySize
-            return myPlot, suffix, myCF, mySize
-        end
-        return myPlot, suffix, nil, nil
-    end
-
-    local function scrubForeignBreakableModel(model, myPlotCF, myPlotSize, myPlotSuffix)
-        if not Optimizer.Enabled or not Optimizer.InEventZone then return end
-        if not model or not model.Parent or not model:IsA("Model") then return end
-        if not isForeignPlotBreakable(model, myPlotCF, myPlotSize, myPlotSuffix) then return end
-
-        -- Foreign player breakable: strip heavy meshes/FX reversibly or destroy non-primary visual children cleanly
-        local primary = model.PrimaryPart
-        for _, d in ipairs(model:GetChildren()) do
-            if d ~= primary then
-                local cnt = #d:GetDescendants() + 1
-                if pcall(function() d:Destroy() end) then
-                    trackDestroyed(cnt)
-                end
-            end
-        end
-        if primary and primary.Parent then
-            for _, sub in ipairs(primary:GetChildren()) do
-                if pcall(function() sub:Destroy() end) then
-                    trackDestroyed(1)
-                end
-            end
-            primary.Transparency = 1
-            primary.CanCollide = false
-            primary.CanQuery = false
-            primary.CastShadow = false
-        end
-    end
-
-    local function hasGameTag(inst)
-        if not inst then return false end
-        if #CollectionService:GetTags(inst) > 0 or inst:IsA("LayerCollector") then return true end
-        for _, d in ipairs(inst:GetDescendants()) do
-            if #CollectionService:GetTags(d) > 0 or d:IsA("LayerCollector") then return true end
-        end
-        return false
-    end
-
-    local function isSectionTrackedNodeFast(inst)
-        if not inst then return false end
-        if inst:GetAttribute("Button") ~= nil or inst:GetAttribute("Section") ~= nil then
-            return true
-        end
-        if #CollectionService:GetTags(inst) > 0 then
-            return true
-        end
-        if inst:IsA("LayerCollector") or inst:IsA("BillboardGui") or inst:IsA("SurfaceGui") or inst:IsA("ScreenGui")
-            or inst:IsA("TouchTransmitter") or inst:IsA("ClickDetector") or inst:IsA("ProximityPrompt") then
-            return true
-        end
-        local n = inst.Name
-        if n == "LevelButtons" or n == "Buttons" or n == "Plinths" or n == "StockPad"
-            or n == "Booth" or n == "BreakArea" or n == "Interactable"
-            or n == "CustomEggs" or n == "Eggs" or n == "SAFETY_NET" or n == "Teleports" then
-            return true
-        end
-        return false
-    end
-
-    --- O(N) chunked cleaner: keeps Model/Folder shells and interactive store nodes intact
-    --- while yielding cleanly on a 5ms frame budget so low-FPS / multi-instance clients never stall.
-    local function purgeDecorContentsKeepShells(container, budget)
-        if not container or not container.Parent then return end
-        for _, child in ipairs(container:GetChildren()) do
-            if budget and not stepBudget(budget) then return end
-            if child.Parent then
-                if isSectionTrackedNodeFast(child) then
-                    if child:IsA("BasePart") and not isWalkableOrFunctional(child) then
-                        saveAndSet(Optimizer._savedProps, child, "Transparency", 1)
-                        saveAndSet(Optimizer._savedProps, child, "CanCollide", false)
-                        saveAndSet(Optimizer._savedProps, child, "CanQuery", false)
-                        saveAndSet(Optimizer._savedProps, child, "CastShadow", false)
-                    end
-                    stripVisualsOnTree(child, true)
-                elseif child:IsA("Model") or child:IsA("Folder") then
-                    purgeDecorContentsKeepShells(child, budget)
-                elseif #child:GetChildren() > 0 then
-                    purgeDecorContentsKeepShells(child, budget)
-                else
-                    if pcall(function() child:Destroy() end) then
-                        trackDestroyed(1)
-                    end
-                end
-            end
-        end
-    end
-
-    local function purgeOwnDecor(plotModel, budget)
-        if not Optimizer.Enabled or not Optimizer.InEventZone or not plotModel or not plotModel.Parent then return end
-
-        -- Strip only non-essential props inside Model/Sections while keeping LevelButtons, Plinths, StockPad, Booth, BreakArea intact
-        for _, child in ipairs(plotModel:GetChildren()) do
-            if budget and not stepBudget(budget) then return end
-            local cname = child.Name
-            if cname == "StockPad" or cname == "Booth" or cname == "BreakArea" or cname == "Plinths" or cname == "LevelButtons" then
-                stripVisualsOnTree(child, false)
-            elseif cname == "Model" then
-                purgeDecorContentsKeepShells(child, budget)
-            elseif cname == "Sections" then
-                for _, sec in ipairs(child:GetChildren()) do
-                    if not Optimizer.Enabled or not Optimizer.InEventZone then return end
-                    if sec.Name == "Props" or sec.Name == "Lights" or sec.Name == "Decor" then
-                        purgeDecorContentsKeepShells(sec, budget)
-                    else
-                        stripVisualsOnTree(sec, false)
-                    end
-                end
-            end
-        end
-
-        local function processZoneItem(item)
-            if budget and not stepBudget(budget) then return end
-            if isWalkableOrFunctional(item) or hasGameTag(item) or isSectionTrackedNodeFast(item) then
-                stripVisualsOnTree(item, false)
-            elseif item:IsA("Model") or item:IsA("Folder") or #item:GetChildren() > 0 then
-                purgeDecorContentsKeepShells(item, budget)
-            else
-                if pcall(function() item:Destroy() end) then
-                    trackDestroyed(1)
-                end
-            end
-        end
-
-        local sections = plotModel:FindFirstChild("Sections")
-        if sections then
-            for _, child in ipairs(sections:GetChildren()) do
-                if child.Name:match("^%d+") then
-                    for _, item in ipairs(child:GetChildren()) do
-                        if not Optimizer.Enabled or not Optimizer.InEventZone then return end
-                        if item.Name == "Pieces" then
-                            for _, subItem in ipairs(item:GetChildren()) do
-                                processZoneItem(subItem)
-                            end
-                        else
-                            processZoneItem(item)
-                        end
-                    end
-                end
-            end
-        end
-    end
-
-    local function purgeForeignPlotDecor(plotModel, budget)
-        if not Optimizer.Enabled or not Optimizer.InEventZone or not plotModel or not plotModel.Parent then return end
-        for _, sub in ipairs(plotModel:GetChildren()) do
-            if budget and not stepBudget(budget) then return end
-            local sname = sub.Name
-            if sname == "ShopSign" or sname == "Sections" then
-                purgeDecorContentsKeepShells(sub, budget)
-            elseif sname == "Booth" or sname == "Plinths" or sname == "BillboardAnchor" then
-                stripVisualsOnTree(sub, false)
-            end
-        end
-    end
-
-    local function purgeIslandsAndPlots(budget)
-        if not Optimizer.Enabled or not Optimizer.InEventZone then return end
-
-        local myPlot = Net.GetPlotModel()
-        local things = workspace:FindFirstChild("__THINGS")
-
-        -- 1. workspace.__THINGS.Plots (strip shadows/lights on own plot; strip heavy clutter on foreign plots)
-        local plots = things and things:FindFirstChild("Plots")
-        if plots then
-            for _, plotModel in ipairs(plots:GetChildren()) do
-                if budget and not stepBudget(budget) then return end
-                if plotModel ~= myPlot then
-                    purgeForeignPlotDecor(plotModel, budget)
-                elseif not Optimizer._cleanedPlots[plotModel] then
-                    Optimizer._cleanedPlots[plotModel] = true
-                    purgeOwnDecor(plotModel, budget)
-                    for _, d in ipairs(plotModel:GetDescendants()) do
-                        if budget and not stepBudget(budget) then return end
-                        if d:IsA("BasePart") then
-                            saveAndSet(Optimizer._savedProps, d, "CastShadow", false)
-                        end
-                    end
-                end
-            end
-        end
-
-        -- 2. Active MysteryStore plaza clutter (lamps, water layers, leaderboard displays)
-        local ic = things and things:FindFirstChild("__INSTANCE_CONTAINER")
-        local active = ic and ic:FindFirstChild("Active")
-        local msInst = active and active:FindFirstChild("MysteryStore")
-        if msInst then
-            local modelFolder = msInst:FindFirstChild("Model")
-            if modelFolder then
-                for _, child in ipairs(modelFolder:GetChildren()) do
-                    if budget and not stepBudget(budget) then return end
-                    if child.Name == "Water" and child:IsA("BasePart") then
-                        saveAndSet(Optimizer._savedProps, child, "Transparency", 1)
-                    elseif child.Name:find("Lamp", 1, true) then
-                        stripVisualsOnTree(child, true)
-                    else
-                        stripVisualsOnTree(child, false)
-                    end
-                end
-            end
-            local lbStand = msInst:FindFirstChild("LeaderboardStand")
-            if lbStand then
-                stripVisualsOnTree(lbStand, true)
-            end
-        end
-
-        -- 3. Foreign breakables inside __THINGS.Breakables
-        local brkFolder = things and things:FindFirstChild("Breakables")
-        if brkFolder and myPlot then
-            local _, mySuffix, myCF, mySize = getCachedPlotBox()
-            if myCF and mySize then
-                for _, model in ipairs(brkFolder:GetChildren()) do
-                    if budget and not stepBudget(budget) then return end
-                    scrubForeignBreakableModel(model, myCF, mySize, mySuffix)
-                end
-            end
-        end
+        table.clear(list)
     end
 
     local function parkMainWorldBloat()
@@ -666,135 +415,87 @@ function PumpkinOptimizer.Init(ctx)
         end
     end
 
-    local function clearWatchers(list)
-        for _, conn in ipairs(list) do
-            pcall(function() conn:Disconnect() end)
+    local DECOR_PROP_PATTERNS = {
+        "chocolate", "star", "gumdrop", "peppermint", "sucker", "lollipop",
+        "bow", "crystal", "cathedral", "scene", "tree", "cane", "present", "border",
+    }
+
+    local function isChristmasDecorProp(name)
+        local low = string.lower(tostring(name or ""))
+        for _, pat in ipairs(DECOR_PROP_PATTERNS) do
+            if low:find(pat, 1, true) then
+                return true
+            end
         end
-        table.clear(list)
+        return false
+    end
+
+    local function scrubChristmasRngEnvironment(budget)
+        if not Optimizer.Enabled or not Optimizer.InEventZone then return end
+        local xmasInst = Net.GetChristmasRngModel and Net.GetChristmasRngModel()
+        if not xmasInst or not xmasInst.Parent then return end
+
+        -- Strip lighting folder inside ChristmasRng
+        local lightingFolder = xmasInst:FindFirstChild("Lighting")
+        if lightingFolder then
+            for _, eff in ipairs(lightingFolder:GetDescendants()) do
+                if eff:IsA("PostEffect") or eff:IsA("Atmosphere") then
+                    saveAndSet(Optimizer._savedProps, eff, "Enabled", false)
+                end
+            end
+        end
+
+        -- Clean non-essential decorative map visuals while keeping walkable surfaces intact
+        local mapFolder = xmasInst:FindFirstChild("Map")
+        if mapFolder then
+            for _, child in ipairs(mapFolder:GetChildren()) do
+                if budget and not stepBudget(budget) then return end
+                if child.Parent then
+                    local isZoneFolder = (tonumber(child.Name) ~= nil)
+                    if isChristmasDecorProp(child.Name) and not isZoneFolder then
+                        for _, d in ipairs(child:GetDescendants()) do
+                            if d:IsA("BasePart") then
+                                saveAndSet(Optimizer._savedProps, d, "CastShadow", false)
+                                if not d.CanCollide then
+                                    saveAndSet(Optimizer._savedProps, d, "LocalTransparencyModifier", 1)
+                                end
+                            elseif FX_STRIP_CLASSES[d.ClassName] then
+                                if d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam") or d:IsA("Light") or d:IsA("Fire") or d:IsA("Smoke") or d:IsA("Sparkles") then
+                                    saveAndSet(Optimizer._savedProps, d, "Enabled", false)
+                                end
+                            end
+                        end
+                    else
+                        stripVisualsOnTree(child, false)
+                    end
+                end
+            end
+        end
+
+        -- Hide Leaderboard displays and non-essential station FX inside INTERACT
+        local interactFolder = xmasInst:FindFirstChild("INTERACT")
+        if interactFolder then
+            for _, child in ipairs(interactFolder:GetChildren()) do
+                if budget and not stepBudget(budget) then return end
+                if child.Name == "Leaderboard" then
+                    for _, d in ipairs(child:GetDescendants()) do
+                        if d:IsA("LayerCollector") or d:IsA("BillboardGui") or d:IsA("SurfaceGui") then
+                            saveAndSet(Optimizer._savedProps, d, "Enabled", false)
+                        elseif d:IsA("BasePart") then
+                            saveAndSet(Optimizer._savedProps, d, "LocalTransparencyModifier", 1)
+                            saveAndSet(Optimizer._savedProps, d, "CastShadow", false)
+                        end
+                    end
+                elseif child.Name == "Machines" then
+                    stripVisualsOnTree(child, false)
+                end
+            end
+        end
     end
 
     local function bindEventWatchers()
         clearWatchers(Optimizer._eventConns)
         if not Optimizer.Enabled or not Optimizer.InEventZone then return end
-
-        local myUidStr = tostring(LocalPlayer.UserId)
-
-        local function cleanDecorBatchItem(item, budget)
-            if not Optimizer.Enabled or not Optimizer.InEventZone or not item or not item.Parent then return end
-            if item.Name == "Props" then
-                purgeDecorContentsKeepShells(item, budget)
-            elseif item.Name == "Ground" then
-                stripVisualsOnTree(item, true)
-            elseif item.Name == "Front" then
-                hideLeaderboardVisuals(item)
-                stripVisualsOnTree(item, false)
-            elseif item.Name:match("^%d+ |") then
-                for _, sub in ipairs(item:GetChildren()) do
-                    if sub.Name == "Pieces" then
-                        for _, subItem in ipairs(sub:GetChildren()) do
-                            if budget and not stepBudget(budget) then return end
-                            if isWalkableOrFunctional(subItem) or hasGameTag(subItem) then
-                                stripVisualsOnTree(subItem, false)
-                            elseif subItem:IsA("Model") or subItem:IsA("Folder") or isSectionTrackedNodeFast(subItem) or #subItem:GetChildren() > 0 then
-                                purgeDecorContentsKeepShells(subItem, budget)
-                            elseif pcall(function() subItem:Destroy() end) then
-                                trackDestroyed(1)
-                            end
-                        end
-                    else
-                        if budget and not stepBudget(budget) then return end
-                        if isWalkableOrFunctional(sub) or hasGameTag(sub) then
-                            stripVisualsOnTree(sub, false)
-                        elseif sub:IsA("Model") or sub:IsA("Folder") or isSectionTrackedNodeFast(sub) or #sub:GetChildren() > 0 then
-                            purgeDecorContentsKeepShells(sub, budget)
-                        elseif pcall(function() sub:Destroy() end) then
-                            trackDestroyed(1)
-                        end
-                    end
-                end
-            elseif isWalkableOrFunctional(item) or hasGameTag(item) then
-                stripVisualsOnTree(item, false)
-            elseif item:IsA("Model") or item:IsA("Folder") or isSectionTrackedNodeFast(item) or #item:GetChildren() > 0 then
-                purgeDecorContentsKeepShells(item, budget)
-            elseif pcall(function() item:Destroy() end) then
-                trackDestroyed(1)
-            end
-        end
-
-        local pendingDecorQueue = {}
-        local decorFlushScheduled = false
-        local function enqueueDecorClean(inst)
-            if not Optimizer.Enabled or not Optimizer.InEventZone or not inst then return end
-            table.insert(pendingDecorQueue, inst)
-            if decorFlushScheduled then return end
-            decorFlushScheduled = true
-            task.delay(1.5, function()
-                decorFlushScheduled = false
-                if not Optimizer.Enabled or not Optimizer.InEventZone then
-                    table.clear(pendingDecorQueue)
-                    return
-                end
-                local batch = pendingDecorQueue
-                pendingDecorQueue = {}
-                local budget = makeBudget()
-                for _, node in ipairs(batch) do
-                    if not stepBudget(budget) then break end
-                    cleanDecorBatchItem(node, budget)
-                end
-            end)
-        end
-
-        local things = workspace:FindFirstChild("__THINGS")
-        local plots = things and things:FindFirstChild("Plots")
-        if plots then
-            table.insert(Optimizer._eventConns, Lifecycle.TrackConnection(plots.ChildAdded:Connect(function(plotModel)
-                if not Optimizer.Enabled or not Optimizer.InEventZone then return end
-                task.delay(0.5, function()
-                    if not Optimizer.Enabled or not Optimizer.InEventZone or not plotModel.Parent then return end
-                    local myPlot = Net.GetPlotModel()
-                    if plotModel == myPlot then
-                        purgeOwnDecor(plotModel, makeBudget())
-                    else
-                        purgeForeignPlotDecor(plotModel, makeBudget())
-                    end
-                end)
-            end)))
-        end
-
-        local brkFolder = things and things:FindFirstChild("Breakables")
-        if brkFolder then
-            table.insert(Optimizer._eventConns, Lifecycle.TrackConnection(brkFolder.ChildAdded:Connect(function(model)
-                if not Optimizer.Enabled or not Optimizer.InEventZone then return end
-                if model:GetAttribute("ParentID") ~= "MysteryStore" then return end
-                local _, suffix = getCachedPlotBox()
-                local areaId = model:GetAttribute("AreaID")
-                if suffix and type(areaId) == "string" and areaId:sub(-#suffix) == suffix then
-                    return
-                end
-                if model:GetAttribute("OwnerUsername") == LocalPlayer.Name then
-                    return
-                end
-                table.insert(Optimizer._pendingForeignBrk, model)
-                if Optimizer._foreignBrkScheduled then return end
-                Optimizer._foreignBrkScheduled = true
-                task.delay(3.0, function()
-                    Optimizer._foreignBrkScheduled = false
-                    if not Optimizer.Enabled or not Optimizer.InEventZone then
-                        table.clear(Optimizer._pendingForeignBrk)
-                        return
-                    end
-                    local batch = Optimizer._pendingForeignBrk
-                    Optimizer._pendingForeignBrk = {}
-                    local _, curSuffix, myCF, mySize = getCachedPlotBox()
-                    if not (myCF and mySize) then return end
-                    local budget = makeBudget()
-                    for _, m in ipairs(batch) do
-                        if not stepBudget(budget) then break end
-                        scrubForeignBreakableModel(m, myCF, mySize, curSuffix)
-                    end
-                end)
-            end)))
-        end
 
         table.insert(Optimizer._eventConns, Lifecycle.TrackConnection(Players.PlayerAdded:Connect(function(plr)
             if plr ~= LocalPlayer then
@@ -846,7 +547,7 @@ function PumpkinOptimizer.Init(ctx)
                     parkMainWorldBloat()
                     task.wait()
                     if not Optimizer.Enabled or not Optimizer.InEventZone then return end
-                    purgeIslandsAndPlots(budget)
+                    scrubChristmasRngEnvironment(budget)
                     task.wait()
                     if not Optimizer.Enabled or not Optimizer.InEventZone then return end
                     purgeOtherPlayersAndPets()
@@ -855,13 +556,13 @@ function PumpkinOptimizer.Init(ctx)
             end)
             Optimizer._purgeRunning = false
             if not ok then
-                pcall(ctx.Utils.debugWarn, "SquishyOptimizer", err)
+                pcall(ctx.Utils.debugWarn, "ChristmasRngOptimizer", err)
             end
         end)
     end
 
     local function syncEventZoneState(forceSweep)
-        local nowInEvent = Optimizer.Enabled and Net.IsInMysteryStore()
+        local nowInEvent = Optimizer.Enabled and (Net.IsInChristmasRng and Net.IsInChristmasRng() == true)
         local changed = (nowInEvent ~= Optimizer.InEventZone)
         Optimizer.InEventZone = nowInEvent
 
@@ -899,8 +600,8 @@ function PumpkinOptimizer.Init(ctx)
 
     function Optimizer.SetEnabled(enable)
         local target = enable == true
-        ctx.States.SquishyTrading.OptimizeSquishyTrading = target
-        ctx.States.Optimization.OptimizeSquishyTrading = target
+        ctx.States.ChristmasRng.OptimizeChristmasRng = target
+        ctx.States.Optimization.OptimizeChristmasRng = target
         if target == Optimizer.Enabled then
             if target then
                 syncEventZoneState(true)
@@ -915,12 +616,12 @@ function PumpkinOptimizer.Init(ctx)
             return
         end
 
-        Optimizer.InEventZone = Net.IsInMysteryStore()
+        Optimizer.InEventZone = (Net.IsInChristmasRng and Net.IsInChristmasRng() == true)
         purgeDebrisAndLighting()
 
         table.insert(Optimizer._connections, Lifecycle.TrackConnection(Lighting.ChildAdded:Connect(function(child)
             if not Optimizer.Enabled then return end
-            if FLASH_NAMES[child.Name] or child.Name:find("SquishyFx", 1, true) then
+            if FLASH_NAMES[child.Name] then
                 task.defer(function()
                     if Optimizer.Enabled and child.Parent then
                         pcall(function() child:Destroy() end)
@@ -1101,9 +802,11 @@ function PumpkinOptimizer.Init(ctx)
     local SUPPRESSED_MACHINE_SCREENS = {
         LoginStreak = true,
         Merchant = true,
-        MysteryStoreDecorMerchant = true,
-        MysteryStoreCombineMachine = true,
-        MysteryStoreUpgradeMachine = true,
+        ChristmasRngDiceMerchant = true,
+        ChristmasRngDiceTable = true,
+        ChristmasRngPotions = true,
+        ChristmasRngPetMerchant = true,
+        ChristmasRngStations = true,
         GoldMachine = true,
         RainbowMachine = true,
         FuseMachine = true,
@@ -1117,9 +820,11 @@ function PumpkinOptimizer.Init(ctx)
 
     local GUARDED_MACHINE_NAMES = {
         "PetNetStore",
-        "MysteryStoreDecorMerchant",
-        "MysteryStoreCombineMachine",
-        "MysteryStoreUpgradeMachine",
+        "ChristmasRngDiceMerchant",
+        "ChristmasRngDiceTable",
+        "ChristmasRngPotions",
+        "ChristmasRngPetMerchant",
+        "ChristmasRngStations",
         "GoldMachine",
         "RainbowMachine",
         "FuseMachine",
@@ -1253,7 +958,7 @@ function PumpkinOptimizer.Init(ctx)
 
     function Optimizer.ApplyAll()
         local Opt = ctx.States.Optimization
-        Optimizer.SetEnabled(Opt.OptimizeSquishyTrading or ctx.States.SquishyTrading.OptimizeSquishyTrading)
+        Optimizer.SetEnabled(Opt.OptimizeChristmasRng or ctx.States.ChristmasRng.OptimizeChristmasRng)
         Optimizer.SetDisableBreakablesModel(Opt.DisableBreakablesModel)
         Optimizer.SetDisablePetsRendering(Opt.DisablePetsRendering)
         Optimizer.SetDisableConfettiRendering(Opt.DisableConfettiRendering)
@@ -1270,18 +975,18 @@ function PumpkinOptimizer.Init(ctx)
         local active = ic and ic:FindFirstChild("Active")
         if active then
             Lifecycle.TrackConnection(active.ChildAdded:Connect(function(child)
-                if child.Name == "MysteryStore" and Optimizer.Enabled then
+                if child.Name == "ChristmasRng" and Optimizer.Enabled then
                     syncEventZoneState(true)
                 end
             end))
             Lifecycle.TrackConnection(active.ChildRemoved:Connect(function(child)
-                if child.Name == "MysteryStore" and Optimizer.Enabled then
+                if child.Name == "ChristmasRng" and Optimizer.Enabled then
                     task.defer(syncEventZoneState, false)
                 end
             end))
         end
 
-        Lifecycle.SpawnLoop("SquishyOptimizerSweep", function()
+        Lifecycle.SpawnLoop("ChristmasRngOptimizerSweep", function()
             return Optimizer.Enabled and 10.0 or 3.0
         end, function()
             if not Optimizer.Enabled then return end
@@ -1308,7 +1013,8 @@ function PumpkinOptimizer.Init(ctx)
     end
 
     ctx.Optimizer = Optimizer
-    ctx.API.setOptimizeSquishyTrading = Optimizer.SetEnabled
+    ctx.API.setOptimizeChristmasRng = Optimizer.SetEnabled
+    ctx.API.setOptimizeEvent = Optimizer.SetEnabled
     ctx.API.setHideMachineGuis = Optimizer.SetHideMachineGuis
     ctx.API.getOptimizerStats = function()
         updateStats(true)

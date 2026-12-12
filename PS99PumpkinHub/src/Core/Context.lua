@@ -20,14 +20,19 @@ function Context.New(opts)
 
     local CONFIG = {
         -- Rate-limit & server-safe timing floors
-        LevelBuyCooldown = 0.65,
-        BoxLockCooldown = 0.45,
-        CombineCooldown = 0.75,
-        DecorBuyCooldown = 0.45,
-        DecorPlaceCooldown = 0.55,
-        UpgradeCooldown = 0.45,
-        GiftOpenCooldown = 1.0,
-        BoostCheckInterval = 2.5,
+        AreaBuyCooldown = 1.5,
+        UpgradeCooldown = 0.55,
+        PassBuyCooldown = 1.1,
+        DiceCraftCooldown = 2.3,        -- Server limit: 30/min -> >=2.2s safe margin
+        DiceUseCooldown = 1.4,
+        DiceBuyCooldown = 1.5,
+        PotionCraftCooldown = 1.4,
+        PotionUseCooldown = 2.0,
+        StationPutCooldown = 3.0,
+        StationClaimCooldown = 6.0,
+        MerchantSellCooldown = 6.4,     -- Server FFlag: ChristmasRng_SellCooldown = 6
+        ElfCheckCooldown = 5.0,
+        TeleportBestCooldown = 2.0,
         MainWorkerInterval = 0.35,
 
         DefaultMaxClickDist = 150,      -- Auto Tapper AutoTapMaxDistance
@@ -52,7 +57,7 @@ function Context.New(opts)
             ToggleUI = "RightShift",
             ToggleAutoTap = "None",
             ToggleAutoBestArea = "None",
-            ToggleAutoStock = "None",
+            ToggleAutoRollChristmas = "None",
         },
     }
 
@@ -73,37 +78,48 @@ function Context.New(opts)
             AutoCrystalKeyCastle = false,
         },
 
-        SquishyTrading = {
+        ChristmasRng = {
             AutoEnterEventWorld = false,
-            OptimizeSquishyTrading = false,
-            StrategyPreset = "Titanic + Gargantuan (Mythical Odaklı)",
+            OptimizeChristmasRng = false,
 
+            BestAreaMode = "Weather Akıllı (En İyi Açık)",
             AutoTeleportBestArea = false,
             AutoBuyNextArea = false,
-            AutoStockBooth = false,
-            AutoFilterStockBoxes = true,
-            SelectedStockBoxes = { "Mythical Box" },
-            AutoUnstockFiltered = true,
 
-            AutoUnlockSelectedBoxes = false,
-            SelectedUnlockBoxes = { "Mythical Box" },
+            AutoBuyUpgradeTree = false,
+            UpgradeStrategy = "Akıllı Progression Sırası (Önerilen)",
+            ReserveCoinsForAreas = true,
+            AutoBuySeasonPassRewards = false,
 
-            AutoCombineSelectedBoxes = false,
-            SelectedCombineBoxes = { "Basic Box", "Rare Box", "Epic Box", "Legendary Box" },
+            AutoRollDice = false,
+            UseNativeHideRolls = true,
+            AutoUseLuckyDice = false,
+            SelectedUseDice = { "Lucky Dice V3", "Lucky Dice II V3", "Mega Lucky Dice V3", "Mega Lucky Dice II V3" },
+            UseMegaDiceOnlyWhenEmpty = true,
 
-            AutoBuySelectedDecor = false,
-            SmartDecorOnly = true,
-            SelectedDecorTiers = { "Basic", "Rare", "Epic", "Legendary", "Mythical" },
-            AutoPlaceBestDecor = false,
+            AutoCraftLuckyDice = false,
+            SelectedCraftDice = { "Lucky Dice II V3", "Mega Lucky Dice V3", "Mega Lucky Dice II V3" },
+            AutoBuyDice = false,
+            SkipMegaMerchantIfSavingArea = true,
 
-            AutoBuySelectedUpgrades = false,
-            SelectedUpgrades = { "BoothSlots", "PadSpeed", "BoxDrops", "CoinYield", "CustomerFlow" },
+            AutoBreakMegaChest = false,
+            AutoBreakLuckChests = false,
+            AutoFindElf = false,
 
-            AutoUseSelectedBoosts = false,
-            SelectedBoosts = { "CustomerRarity", "BoxDrops" },
+            AutoPlaceBestPetsInStations = false,
+            AutoSwapWeakerStationPets = true,
+            AutoClaimStations = false,
+            StationClaimMinItems = 1,
 
-            AutoOpenGifts = false,
-            GiftOpenBatch = 8,
+            AutoCraftChristmasPotions = false,
+            SelectedCraftPotions = { "RollFaster", "MoreCoins", "GoldRainbow", "Shiny" },
+            AutoUseChristmasPotions = false,
+            SelectedUsePotions = { "RollFaster", "MoreCoins", "GoldRainbow", "Shiny" },
+            SkipPotionDuringStrongerWeather = true,
+
+            AutoSellPetsMerchant = false,
+            SellPetsMode = "Akıllı (En Güçlü 32 Pet + Nadir Koru)",
+            ReserveBestPetUnits = 32,
         },
 
         Farm = {
@@ -201,7 +217,7 @@ function Context.New(opts)
         },
 
         Optimization = {
-            OptimizeSquishyTrading = false,
+            OptimizeChristmasRng = false,
             DisableBreakablesModel = false,
             DisablePetsRendering = false,
             DisableConfettiRendering = false,
@@ -220,7 +236,7 @@ function Context.New(opts)
     local Runtime = {
         Generation = 0,
         Status = {
-            Event = "Squishy Trading mağazasına girilmesi bekleniyor...",
+            Event = "Christmas RNG etkinliğine girilmesi bekleniyor...",
             Movement = "Beklemede",
             Farm = "Oto Tıklama beklemede",
             Main = "Genel özellikler beklemede",
@@ -232,25 +248,31 @@ function Context.New(opts)
             Webhook = "Webhook dinleyicisi aktif",
         },
         Cooldowns = {
-            LastLevelBuyAt = 0,
-            LastAreaBuyAt = 0,
-            LastLockCheckAt = 0,
-            LastStockCheckAt = 0,
-            LastCombineAt = 0,
-            LastDecorBuyAt = 0,
-            LastDecorPlaceAt = 0,
-            LastUpgradeAt = 0,
-            LastGiftOpenAt = 0,
-            LastBoostCheckAt = 0,
-            LastTeleportBestAt = 0,
             LastEventEnterAt = 0,
+            LastAreaBuyAt = 0,
+            LastUpgradeAt = 0,
+            LastPassBuyAt = 0,
+            LastRollAt = 0,
+            LastDiceUseAt = 0,
+            LastDiceCraftAt = 0,
+            LastDiceBuyAt = 0,
+            LastElfCheckAt = 0,
+            LastStationPutAt = 0,
+            LastStationClaimAt = 0,
+            LastPotionCraftAt = 0,
+            LastPotionUseAt = 0,
+            LastMerchantSellAt = 0,
+            LastTeleportBestAt = 0,
+            LastChestTapAt = 0,
+            LastChestJoinAt = 0,
         },
         Telemetry = {
-            LevelsBought = 0,
-            BoxesUnlocked = 0,
-            BoxesCombined = 0,
-            DecorBought = 0,
-            GiftsOpened = 0,
+            RollsPerformed = 0,
+            UpgradesBought = 0,
+            AreasBought = 0,
+            ChestsBroken = 0,
+            StationsClaimed = 0,
+            PetsSold = 0,
             WebhooksSent = 0,
             PetsMailed = 0,
             FishCaught = 0,

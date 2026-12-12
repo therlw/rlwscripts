@@ -153,9 +153,9 @@ function ConfigTab.Init(ctx)
         ConfigManager:MarkDirty()
     end)
 
-    UI.bindHotkeyElement("Squishy Alan Geçişi Aç / Kapat", "ToggleAutoBestArea", function()
-        local nxt = not (States.SquishyTrading.AutoTeleportBestArea == true)
-        States.SquishyTrading.AutoTeleportBestArea = nxt
+    UI.bindHotkeyElement("Christmas En İyi Alan Aç / Kapat", "ToggleAutoBestArea", function()
+        local nxt = not (States.ChristmasRng.AutoTeleportBestArea == true)
+        States.ChristmasRng.AutoTeleportBestArea = nxt
         pcall(function()
             if UI.AutoTeleportBestAreaToggle and UI.AutoTeleportBestAreaToggle.Set then
                 UI.AutoTeleportBestAreaToggle:Set(nxt, true)
@@ -164,12 +164,12 @@ function ConfigTab.Init(ctx)
         ConfigManager:MarkDirty()
     end)
 
-    UI.bindHotkeyElement("Squishy Booth Stok Aç / Kapat", "ToggleAutoStock", function()
-        local nxt = not (States.SquishyTrading.AutoStockBooth == true)
-        States.SquishyTrading.AutoStockBooth = nxt
+    UI.bindHotkeyElement("Christmas Oto Roll Aç / Kapat", "ToggleAutoRollChristmas", function()
+        local nxt = not (States.ChristmasRng.AutoRollDice == true)
+        States.ChristmasRng.AutoRollDice = nxt
         pcall(function()
-            if UI.AutoStockBoothToggle and UI.AutoStockBoothToggle.Set then
-                UI.AutoStockBoothToggle:Set(nxt, true)
+            if UI.AutoRollDiceToggle and UI.AutoRollDiceToggle.Set then
+                UI.AutoRollDiceToggle:Set(nxt, true)
             end
         end)
         ConfigManager:MarkDirty()

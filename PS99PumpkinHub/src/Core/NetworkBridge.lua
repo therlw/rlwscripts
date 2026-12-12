@@ -94,42 +94,57 @@ function NetworkBridge.Init(ctx)
         PetUtil = safeReq(Util, "PetUtil"),
         FarmingTypes = safeReq(Types, "Farming"),
 
-        -- Squishy Trading (MysteryStore) specific modules
-        MSCmds = safeReq(Client, "MysteryStoreCmds"),
-        MS_Types = safeReq(Types, "MysteryStore"),
+        EffectCmds = safeReq(Client, "EffectCmds"),
+        InstanceZoneCmds = safeReq(Client, "InstanceZoneCmds"),
+        LuckyDiceCmds = safeReq(Client, "LuckyDiceCmds"),
+        RngEggCmds = safeReq(Client, "RngEggCmds"),
+        EventPassCmds = safeReq(Client, "EventPassCmds"),
+        ChristmasRngTreeCmds = safeReq(Client, "ChristmasRngTreeCmds"),
+        ChristmasRngTreeFrontend = safeReq(Client, "ChristmasRngTreeFrontend"),
+
+        -- Christmas RNG specific modules
+        ChristmasRngCmds = safeReq(Client, "ChristmasRngCmds"),
+        ChristmasRng_Types = safeReq(Types, "ChristmasRng"),
+        LuckyDice_Types = safeReq(Types, "LuckyDice"),
+        EventPass_Types = safeReq(Types, "EventPass"),
+        Util_ChristmasRngTree = safeReq(Util, "ChristmasRngTree"),
+        Util_ChristmasRngStations = safeReq(Util, "ChristmasRngStations"),
+        Util_ChristmasRngMerchant = safeReq(Util, "ChristmasRngMerchant"),
+        Util_ChristmasRngPerks = safeReq(Util, "ChristmasRngPerks"),
+        Util_ChristmasRngWeather = safeReq(Util, "ChristmasRngWeather"),
+        Util_ChristmasRngZones = safeReq(Util, "ChristmasRngZones"),
+        Util_ChristmasRngBells = safeReq(Util, "ChristmasRngBells"),
+        Util_ChristmasRngElf = safeReq(Util, "ChristmasRngElf"),
+        Util_EventPass = safeReq(Util, "EventPassUtil"),
+        RngInstanceDamage = safeReq(Library:FindFirstChild("Modules"), "RngInstanceDamage"),
     }
 
-    local MSFolder = Client:FindFirstChild("MysteryStoreCmds")
-    if MSFolder then
-        M.Base = safeReq(MSFolder, "Base")
-        M.Levels = safeReq(MSFolder, "Levels")
-        M.Pad = safeReq(MSFolder, "Pad")
-        M.Booth = safeReq(MSFolder, "Booth")
-        M.Decor = safeReq(MSFolder, "Decor")
-        M.Upgrades = safeReq(MSFolder, "Upgrades")
-        M.Restock = safeReq(MSFolder, "Restock")
-        M.Gift = safeReq(MSFolder, "Gift")
-        M.BoxRail = safeReq(MSFolder, "BoxRail")
+    local XRFolder = Client:FindFirstChild("ChristmasRngCmds")
+    if XRFolder then
+        M.XR_Zones = safeReq(XRFolder, "Zones")
+        M.XR_Stations = safeReq(XRFolder, "Stations")
+        M.XR_Chests = safeReq(XRFolder, "Chests")
+        M.XR_Weather = safeReq(XRFolder, "Weather")
+        M.XR_Crafting = safeReq(XRFolder, "Crafting")
+        M.XR_DiceTable = safeReq(XRFolder, "DiceTable")
+        M.XR_DiceMerchant = safeReq(XRFolder, "DiceMerchant")
+        M.XR_Elf = safeReq(XRFolder, "Elf")
+        M.XR_Merchant = safeReq(XRFolder, "Merchant")
+        M.XR_Pass = safeReq(XRFolder, "Pass")
+        M.XR_Egg = safeReq(XRFolder, "Egg")
+        M.XR_Bells = safeReq(XRFolder, "Bells")
     end
 
-    local MSTypesFolder = Types:FindFirstChild("MysteryStore")
-    if MSTypesFolder then
-        M.MS_Boxes = safeReq(MSTypesFolder, "Boxes")
-        M.MS_Buttons = safeReq(MSTypesFolder, "Buttons")
-        M.MS_Chase = safeReq(MSTypesFolder, "Chase")
-        M.MS_Decor = safeReq(MSTypesFolder, "Decor")
-        M.MS_Upgrades = safeReq(MSTypesFolder, "Upgrades")
+    local XRTypesFolder = Types:FindFirstChild("ChristmasRng")
+    if XRTypesFolder then
+        M.XR_World = safeReq(XRTypesFolder, "World")
+        M.XR_Potions = safeReq(XRTypesFolder, "Potions")
     end
 
-    M.Util_Buttons = safeReq(Util, "MysteryStoreButtons")
-    M.Util_Upgrades = safeReq(Util, "MysteryStoreUpgrades")
-    M.Util_Boosts = safeReq(Util, "MysteryStoreBoosts")
-    M.Util_Merchant = safeReq(Util, "MysteryStoreMerchant")
-    M.Util_Decor = safeReq(Util, "MysteryStoreDecor")
-    M.Util_Combine = safeReq(Util, "MysteryStoreCombine")
-    M.Util_Gift = safeReq(Util, "MysteryStoreGift")
-    M.Util_Rarity = safeReq(Util, "MysteryStoreRarity")
-    M.Util_Schedule = safeReq(Util, "MysteryStoreSchedule")
+    local LDTypesFolder = Types:FindFirstChild("LuckyDice")
+    if LDTypesFolder then
+        M.LuckyDice_Numbers = safeReq(LDTypesFolder, "Numbers")
+    end
 
     local Net = {
         Mod = M,
@@ -153,54 +168,59 @@ function NetworkBridge.Init(ctx)
         return fallback
     end
 
-    function Net.IsInMysteryStore()
+    function Net.IsInChristmasRng()
         local inst = M.InstancingCmds and M.InstancingCmds.Get()
-        local id = (M.MS_Types and M.MS_Types.INSTANCE_ID) or "MysteryStore"
+        local id = (M.ChristmasRng_Types and M.ChristmasRng_Types.INSTANCE) or "ChristmasRng"
         return inst ~= nil and inst.instanceID == id
     end
 
-    function Net.GetPlot()
-        if M.Base and M.Base.Plot then
-            local ok, plot = pcall(M.Base.Plot)
-            if ok and plot and not (plot.IsDestroyed and plot:IsDestroyed()) then
-                return plot
-            end
+    function Net.GetChristmasRngInstance()
+        local inst = M.InstancingCmds and M.InstancingCmds.Get()
+        local id = (M.ChristmasRng_Types and M.ChristmasRng_Types.INSTANCE) or "ChristmasRng"
+        if inst and inst.instanceID == id then
+            return inst
         end
-        return Net.GetClientPlot((M.MS_Types and M.MS_Types.PLOT_DIR) or "MysteryStore")
+        return nil
     end
 
-    function Net.GetPlotModel()
-        local plot = Net.GetPlot()
-        if not plot or not plot.GetModel then return nil end
-        local ok, model = pcall(plot.GetModel, plot)
-        return ok and model or nil
-    end
-
-    function Net.PlotSave(varName)
-        local plot = Net.GetPlot()
-        if not plot or not plot.Save then return nil end
-        local ok, val = pcall(plot.Save, plot, varName)
-        return ok and val or nil
-    end
-
-    -- All MysteryStore (Squishy Trading) plot verbs MUST go via ClientPlot:Invoke -> Plots_Invoke
-    function Net.PlotInvoke(verb, ...)
-        local plot = Net.GetPlot()
-        if not plot then
-            return false, "no_plot"
+    function Net.GetChristmasRngModel()
+        local inst = Net.GetChristmasRngInstance()
+        if inst and inst.model then
+            return inst.model
         end
+        local things = workspace:FindFirstChild("__THINGS")
+        local ic = things and things:FindFirstChild("__INSTANCE_CONTAINER")
+        local active = ic and ic:FindFirstChild("Active")
+        return active and active:FindFirstChild("ChristmasRng") or nil
+    end
+
+    function Net.InvokeChristmasRngCustom(verb, ...)
         if type(verb) ~= "string" then
             return false, "invalid_verb"
         end
         local args = { ... }
-        local ok, res1, res2, res3 = pcall(function()
-            return plot:Invoke(verb, table.unpack(args))
-        end)
-        if not ok then
-            ctx.Utils.debugWarn("PlotInvoke:" .. verb, res1)
-            return false, tostring(res1)
+        local inst = Net.GetChristmasRngInstance()
+        if inst and inst.InvokeCustom then
+            local ok, r1, r2, r3, r4 = pcall(function()
+                return inst:InvokeCustom(verb, table.unpack(args))
+            end)
+            if not ok then
+                ctx.Utils.debugWarn("XRInvoke:" .. verb, r1)
+                return false, tostring(r1)
+            end
+            return r1, r2, r3, r4
         end
-        return res1, res2, res3
+        if M.InstancingCmds and M.InstancingCmds.InvokeCustom then
+            local ok, r1, r2, r3, r4 = pcall(function()
+                return M.InstancingCmds.InvokeCustom(verb, table.unpack(args))
+            end)
+            if not ok then
+                ctx.Utils.debugWarn("InstInvoke:" .. verb, r1)
+                return false, tostring(r1)
+            end
+            return r1, r2, r3, r4
+        end
+        return false, "no_instance"
     end
 
     function Net.NetworkInvoke(remoteName, ...)
@@ -254,12 +274,24 @@ function NetworkBridge.Init(ctx)
         return ok
     end
 
-    function Net.GetMysteryStoreCoins()
+    function Net.GetChristmasRngCoins()
         if M.CurrencyCmds and M.CurrencyCmds.Get then
-            local ok, v = pcall(M.CurrencyCmds.Get, (M.MS_Types and M.MS_Types.COIN) or "MysteryStoreCoins")
+            local ok, v = pcall(M.CurrencyCmds.Get, (M.ChristmasRng_Types and M.ChristmasRng_Types.COIN) or "ChristmasRngCoins")
             if ok and type(v) == "number" then return v end
         end
         return 0
+    end
+
+    function Net.GetChristmasRngZone()
+        local M_Zones = M.Util_ChristmasRngZones
+        if M_Zones and M_Zones.ZoneAt then
+            local ok, z = pcall(M_Zones.ZoneAt, ctx.Roblox.LocalPlayer)
+            if ok and type(z) == "number" then
+                return z
+            end
+        end
+        local attr = ctx.Roblox.LocalPlayer and ctx.Roblox.LocalPlayer:GetAttribute("ChristmasRngZone")
+        return (type(attr) == "number") and attr or 1
     end
 
     function Net.GetMiscCount(itemId)
@@ -301,13 +333,12 @@ function NetworkBridge.Init(ctx)
         return nil
     end
 
-    function Net.GetMysteryStoreBreakZoneParts()
-        local plotModel = Net.GetPlotModel()
+    function Net.GetChristmasRngBreakZoneParts()
+        local model = Net.GetChristmasRngModel()
         local parts = {}
-        local breakArea = plotModel and plotModel:FindFirstChild("BreakArea")
-        local bz = breakArea and breakArea:FindFirstChild("BREAK_ZONES")
+        local bz = model and model:FindFirstChild("BREAK_ZONES")
         if bz then
-            for _, d in ipairs(bz:GetDescendants()) do
+            for _, d in ipairs(bz:GetChildren()) do
                 if d:IsA("BasePart") then
                     table.insert(parts, d)
                 end

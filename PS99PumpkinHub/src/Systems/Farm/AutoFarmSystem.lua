@@ -107,7 +107,7 @@ function AutoFarmSystem.Init(ctx)
             local now = os.clock()
             if (now - FarmSys._cachedBzAt) >= 2.0 or #FarmSys._cachedBzParts == 0 then
                 FarmSys._cachedBzAt = now
-                FarmSys._cachedBzParts = Net.GetMysteryStoreBreakZoneParts and Net.GetMysteryStoreBreakZoneParts() or {}
+                FarmSys._cachedBzParts = Net.GetChristmasRngBreakZoneParts and Net.GetChristmasRngBreakZoneParts() or {}
             end
             local parts = FarmSys._cachedBzParts
             local nearest, nearestDist = nil, math.huge

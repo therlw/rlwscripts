@@ -3,7 +3,7 @@
 
 return {
     Name = "PS99Hub",
-    Version = "PS99-Squishy-v3.0",
+    Version = "PS99-ChristmasRng-v4.0",
     DefaultBranch = "main",
 
     Modules = {
@@ -16,8 +16,8 @@ return {
 
         { id = "Systems.Movement.MovementController", path = "src/Systems/Movement/MovementController.lua", phase = "systems", required = true },
         { id = "Systems.Optimization.PumpkinOptimizer", path = "src/Systems/Optimization/PumpkinOptimizer.lua", phase = "systems", required = true },
-        { id = "Systems.SquishyTrading.SquishyStoreSystem", path = "src/Systems/SquishyTrading/SquishyStoreSystem.lua", phase = "systems", required = true },
-        { id = "Systems.SquishyTrading.SquishyCoordinator", path = "src/Systems/SquishyTrading/SquishyCoordinator.lua", phase = "systems", required = true },
+        { id = "Systems.ChristmasRng.ChristmasRngSystem", path = "src/Systems/ChristmasRng/ChristmasRngSystem.lua", phase = "systems", required = true },
+        { id = "Systems.ChristmasRng.ChristmasRngCoordinator", path = "src/Systems/ChristmasRng/ChristmasRngCoordinator.lua", phase = "systems", required = true },
 
         { id = "Systems.Farm.AutoTapEngine", path = "src/Systems/Farm/AutoTapEngine.lua", phase = "systems", required = true },
         { id = "Systems.Farm.AutoFarmSystem", path = "src/Systems/Farm/AutoFarmSystem.lua", phase = "systems", required = true },
@@ -30,7 +30,7 @@ return {
         { id = "Systems.Social.WebhookSystem", path = "src/Systems/Social/WebhookSystem.lua", phase = "systems", required = true },
 
         { id = "UI.WindowManager", path = "src/UI/WindowManager.lua", phase = "ui", required = true },
-        { id = "UI.Tabs.SquishyTradingTab", path = "src/UI/Tabs/SquishyTradingTab.lua", phase = "ui", required = true },
+        { id = "UI.Tabs.ChristmasRngTab", path = "src/UI/Tabs/ChristmasRngTab.lua", phase = "ui", required = true },
         { id = "UI.Tabs.MainTab", path = "src/UI/Tabs/MainTab.lua", phase = "ui", required = true },
         { id = "UI.Tabs.AutoFarmTab", path = "src/UI/Tabs/AutoFarmTab.lua", phase = "ui", required = true },
         { id = "UI.Tabs.EggTab", path = "src/UI/Tabs/EggTab.lua", phase = "ui", required = true },

@@ -1,5 +1,5 @@
 -- src/Systems/Movement/MovementController.lua
--- Dual Movement Engine ("Teleport" & "Legit Walk") + Squishy Trading Machine Finder
+-- Dual Movement Engine ("Teleport" & "Legit Walk") + Christmas RNG Machine Finder
 
 local MovementController = {}
 

@@ -7,7 +7,7 @@ function OptimizationTab.Init(ctx)
     local Window = ctx.Window
     local UI = ctx.UI
     local Opt = ctx.States.Optimization
-    local ST = ctx.States.SquishyTrading
+    local XR = ctx.States.ChristmasRng
 
     local Tab = Window:CreateTab({
         name = "Optimizasyon",
@@ -17,24 +17,24 @@ function OptimizationTab.Init(ctx)
 
     Tab:CreateSection({ name = "Performans & Bellek Tasarrufu" })
 
-    UI.OptOptimizeSTToggle = UI.createBoundToggle(Tab, {
-        name = "Squishy Trading Alanını Optimize Et",
-        flag = "OptOptimizeST",
-        value = Opt.OptimizeSquishyTrading or ST.OptimizeSquishyTrading,
-        description = "Etkinlikteki lambalar, su katmanları, diğer oyuncuların standları ve fazla efektleri temizler",
+    UI.OptOptimizeXRToggle = UI.createBoundToggle(Tab, {
+        name = "Christmas RNG Alanını Optimize Et",
+        flag = "OptOptimizeXR",
+        value = Opt.OptimizeChristmasRng or XR.OptimizeChristmasRng,
+        description = "Etkinlikteki lambalar, kar fırtınası efektleri, ağır dekorlar ve diğer oyuncuları gizler",
     }, function()
-        return Opt.OptimizeSquishyTrading or ST.OptimizeSquishyTrading
+        return Opt.OptimizeChristmasRng or XR.OptimizeChristmasRng
     end, function(v)
         local enabled = (v == true)
-        Opt.OptimizeSquishyTrading = enabled
-        ST.OptimizeSquishyTrading = enabled
+        Opt.OptimizeChristmasRng = enabled
+        XR.OptimizeChristmasRng = enabled
     end, function(v)
         if ctx.Optimizer and ctx.Optimizer.SetEnabled then
             ctx.Optimizer.SetEnabled(v == true)
         end
-        if UI.OptimizeSTToggle and UI.OptimizeSTToggle.Set then
+        if UI.OptimizeXRToggle and UI.OptimizeXRToggle.Set then
             pcall(function()
-                UI.OptimizeSTToggle:Set(v == true, true)
+                UI.OptimizeXRToggle:Set(v == true, true)
             end)
         end
     end)

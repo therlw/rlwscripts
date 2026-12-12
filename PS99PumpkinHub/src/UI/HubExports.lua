@@ -45,8 +45,8 @@ function HubExports.Start(ctx)
     end
     if ctx.UI and ctx.UI.safeNotify then
         ctx.UI.safeNotify({
-            title = "PS99 Hub (Güncel Etkinlik + Dünyalar)",
-            content = "Güncel Etkinlik, Genel, Oto Farm, Yumurta, Otomatik İşler, Balıkçılık, Çiftlik, Posta, Optimizasyon ve Webhook yüklendi!",
+            title = "PS99 Hub (Christmas RNG + Dünyalar)",
+            content = "Güncel Etkinlik (Christmas RNG), Genel, Oto Farm, Yumurta, Otomatik İşler, Balıkçılık, Çiftlik, Posta, Optimizasyon ve Webhook yüklendi!",
         })
     end
 end
