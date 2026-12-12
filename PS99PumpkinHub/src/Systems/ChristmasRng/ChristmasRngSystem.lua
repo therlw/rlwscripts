@@ -191,17 +191,26 @@ function ChristmasRngSystem.Init(ctx)
     end
 
     local function requestStreamFloorAt(pos)
-        if not pos then return end
-        pcall(function()
-            LocalPlayer:RequestStreamAroundAsync(pos, 1.0)
-        end)
+        if not pos then return nil end
         local char = LocalPlayer.Character
         local rayParams = RaycastParams.new()
         rayParams.FilterType = Enum.RaycastFilterType.Exclude
         rayParams.FilterDescendantsInstances = char and { char } or {}
         rayParams.RespectCanCollide = true
 
-        local deadline = os.clock() + 0.75
+        local immediate = workspace:Raycast(pos + Vector3.new(0, 12, 0), Vector3.new(0, -100, 0), rayParams)
+        if immediate then
+            return Vector3.new(pos.X, immediate.Position.Y, pos.Z)
+        end
+
+        -- Never yield the coordinator thread on RequestStreamAroundAsync (it can hang indefinitely in live PS99)
+        task.spawn(function()
+            pcall(function()
+                LocalPlayer:RequestStreamAroundAsync(pos, 1.0)
+            end)
+        end)
+
+        local deadline = os.clock() + 0.65
         while os.clock() < deadline do
             local hit = workspace:Raycast(pos + Vector3.new(0, 12, 0), Vector3.new(0, -100, 0), rayParams)
             if hit then
