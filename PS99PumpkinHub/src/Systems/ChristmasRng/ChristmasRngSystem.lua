@@ -1603,40 +1603,40 @@ function ChristmasRngSystem.Init(ctx)
 
         local StationsUtil = M.Util_ChristmasRngStations
         local bestRefDmg = (StationsUtil and StationsUtil.BestDamage and StationsUtil.BestDamage(LocalPlayer)) or 0
-        local rankedAll = {}
+        local rankedChristmas = {}
         local hasAnySellable = false
 
         for uid, item in pairs(container:All() or {}) do
             if item.IsA and item:IsA("Pet") then
-                local amt = (item.GetAmount and item:GetAmount()) or 1
-                local isChase = (item.IsHuge and item:IsHuge()) or (item.IsTitanic and item:IsTitanic()) or (item.IsGargantuan and item:IsGargantuan())
-                local isLocked = item.IsLocked and item:IsLocked() or false
-                local dmg = 0
-                if DmgMod and DmgMod.Compute then
-                    local okD, d = pcall(DmgMod.Compute, item, bestRefDmg)
-                    if okD and type(d) == "number" then dmg = d end
-                end
-                if item.GetExclusiveLevel and item:GetExclusiveLevel() == 4 and StationsUtil then
-                    dmg = math.max(dmg, bestRefDmg * (StationsUtil.HUGE_STATION_SHARE or 0.8))
-                end
+                local petId = item.GetId and item:GetId() or nil
+                local oneIn = (petId and MerchantUtil.OneIn and MerchantUtil.OneIn(petId)) or nil
+                if oneIn then
+                    local amt = (item.GetAmount and item:GetAmount()) or 1
+                    local isChase = (item.IsHuge and item:IsHuge()) or (item.IsTitanic and item:IsTitanic()) or (item.IsGargantuan and item:IsGargantuan())
+                    local isLocked = item.IsLocked and item:IsLocked() or false
+                    local isRb = item.IsRainbow and item:IsRainbow() or false
+                    local isSh = item.IsShiny and item:IsShiny() or false
+                    local dmg = 0
+                    if DmgMod and DmgMod.Compute then
+                        local okD, d = pcall(DmgMod.Compute, item, bestRefDmg)
+                        if okD and type(d) == "number" then dmg = d end
+                    end
 
-                local okRef, refusal = pcall(MerchantUtil.Refusal, item)
-                local okP, priceEach = pcall(MerchantUtil.Price, item)
-                local isSellable = (not isChase) and (not isLocked) and okRef and (refusal == nil) and okP and type(priceEach) == "number" and priceEach > 0
-                local canCountAsStrong = isSellable
-                if not canCountAsStrong and StationsUtil and StationsUtil.CanStation then
-                    local okCS, cs = pcall(StationsUtil.CanStation, item)
-                    canCountAsStrong = okCS and (cs == true)
-                end
+                    local okRef, refusal = pcall(MerchantUtil.Refusal, item)
+                    local okP, priceEach = pcall(MerchantUtil.Price, item)
+                    local isSellable = (not isChase) and (not isLocked) and okRef and (refusal == nil) and okP and type(priceEach) == "number" and priceEach > 0
+                    if isSellable then
+                        hasAnySellable = true
+                    end
 
-                if isSellable then
-                    hasAnySellable = true
-                end
-                if isSellable or canCountAsStrong then
-                    table.insert(rankedAll, {
+                    table.insert(rankedChristmas, {
                         uid = uid,
+                        id = petId,
                         item = item,
                         amt = amt,
+                        oneIn = oneIn,
+                        isRareHard = (oneIn >= 1500) or (isRb and isSh),
+                        isRareSpecies = (oneIn >= 250),
                         price = (isSellable and priceEach) or 0,
                         dmg = dmg,
                         sellable = isSellable,
@@ -1645,11 +1645,13 @@ function ChristmasRngSystem.Init(ctx)
             end
         end
 
-        if not hasAnySellable or #rankedAll == 0 then return false end
+        if not hasAnySellable or #rankedChristmas == 0 then return false end
 
-        -- Sort strongest damage first across ALL CanStation pets (Huges/locked/old pets fill reserve slots BEFORE 5-coin fodder!)
-        table.sort(rankedAll, function(a, b)
+        -- Rank strictly among Christmas RNG pets so Huges/non-event pets never steal the top-N slots
+        -- and BestDamage(lp) (anchor for all Huges & Station factors) stays maxed.
+        table.sort(rankedChristmas, function(a, b)
             if a.dmg ~= b.dmg then return a.dmg > b.dmg end
+            if a.oneIn ~= b.oneIn then return a.oneIn > b.oneIn end
             return a.price > b.price
         end)
 
@@ -1661,9 +1663,9 @@ function ChristmasRngSystem.Init(ctx)
                 end
             end
         end
-        local highestZone = getHighestUnlockedZone()
 
         local mode = States.ChristmasRng.SellPetsMode or "Akıllı (En Güçlü 32 Pet + Nadir Koru)"
+        local protectRares = false
         local reserveUnits = 32
         if mode == "En Güçlü 8 Peti Koru (Agresif)" then
             reserveUnits = 8
@@ -1672,13 +1674,8 @@ function ChristmasRngSystem.Init(ctx)
         elseif mode == "Hepsini Sat (Sadece Kilitsiz Çantadakiler)" then
             reserveUnits = 0
         else
-            -- Smart zero-to-max reserve: keep 6 strongest in Zone 1 (0 Stations) for chests;
-            -- once Zone 2..5 Stations unlock, reserve enough strong pets for all Stations + combat team.
-            if highestZone <= 1 and unlockedStationSlots == 0 then
-                reserveUnits = 6
-            else
-                reserveUnits = math.max(tonumber(States.ChristmasRng.ReserveBestPetUnits) or 32, unlockedStationSlots + 8)
-            end
+            protectRares = true
+            reserveUnits = math.max(tonumber(States.ChristmasRng.ReserveBestPetUnits) or 32, unlockedStationSlots + 8)
         end
 
         local sellPayload = {}
@@ -1686,8 +1683,9 @@ function ChristmasRngSystem.Init(ctx)
         local sellTotalUnits = 0
         local maxCoinsPerMinute = Net.GetNumberFFlag("ChristmasRng_SellPerMinute", 10000000)
         local keptSoFar = 0
+        local keptRareSpecies = {}
 
-        for _, rec in ipairs(rankedAll) do
+        for _, rec in ipairs(rankedChristmas) do
             local qty = rec.amt
             if keptSoFar < reserveUnits then
                 local needReserve = reserveUnits - keptSoFar
@@ -1698,6 +1696,17 @@ function ChristmasRngSystem.Init(ctx)
                     keptSoFar = reserveUnits
                     qty = qty - needReserve
                 end
+            end
+
+            if protectRares and qty > 0 then
+                if rec.isRareHard then
+                    qty = 0
+                elseif rec.isRareSpecies and not keptRareSpecies[rec.id] then
+                    keptRareSpecies[rec.id] = true
+                    qty = math.max(0, qty - 1)
+                end
+            elseif rec.isRareSpecies and keptSoFar > 0 then
+                keptRareSpecies[rec.id] = true
             end
 
             if rec.sellable and qty > 0 then
