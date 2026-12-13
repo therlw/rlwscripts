@@ -1846,19 +1846,55 @@ function ChristmasRngSystem.Init(ctx)
 
         if mode == "Hub (Bölge 1 / Makineler)" then
             targetZone = 1
+        elseif mode == "Bölge 2 (2x Roll Speed)" then
+            targetZone = isZoneUnlocked(2) and 2 or getHighestUnlockedZone()
+        elseif mode == "Bölge 3 (3x Coins)" then
+            targetZone = isZoneUnlocked(3) and 3 or getHighestUnlockedZone()
+        elseif mode == "Bölge 4 (3x Gold/RB)" then
+            targetZone = isZoneUnlocked(4) and 4 or getHighestUnlockedZone()
+        elseif mode == "Bölge 5 (3x Shiny)" then
+            targetZone = isZoneUnlocked(5) and 5 or getHighestUnlockedZone()
         elseif mode == "En Yüksek Açık Bölge" then
             targetZone = getHighestUnlockedZone()
         else
-            -- Weather Akıllı: check unlocked zones 2..5 for currently active Weather buff!
+            -- Weather Akıllı: obeys user's AllowedWeathers filter and WeatherPriority order!
             local serverNow = workspace:GetServerTimeNow()
             local activeWeatherZone = nil
             if Weather and Weather.Active then
-                for z = 5, 2, -1 do
+                local prio = States.ChristmasRng.WeatherPriority or "Akıllı Gelişim (Coins/Roll -> Nadir)"
+                local order
+                if prio == "3x Coins (Bölge 3) Öncelikli" then
+                    order = { 3, 2, 4, 5 }
+                elseif prio == "2x Roll Speed (Bölge 2) Öncelikli" then
+                    order = { 2, 3, 4, 5 }
+                elseif prio == "3x Gold & Rainbow (Bölge 4) Öncelikli" then
+                    order = { 4, 5, 3, 2 }
+                elseif prio == "3x Shiny (Bölge 5) Öncelikli" then
+                    order = { 5, 4, 3, 2 }
+                else
+                    local highestZ = getHighestUnlockedZone()
+                    local treeOwned = (M.ChristmasRngTreeCmds and M.ChristmasRngTreeCmds.GetUnlockedCount and M.ChristmasRngTreeCmds.GetUnlockedCount()) or 0
+                    if highestZ < 5 or treeOwned < 78 then
+                        order = { 3, 2, 4, 5 }
+                    else
+                        order = { 5, 4, 2, 3 }
+                    end
+                end
+
+                local allowedList = States.ChristmasRng.AllowedWeathers
+                local allowedSet = (type(allowedList) == "table") and Utils.arrayToSet(allowedList) or nil
+                local zonesMeta = M.ChristmasRng_Types and M.ChristmasRng_Types.ZONES or {}
+                local defaultPerks = { [2] = "RollFaster", [3] = "MoreCoins", [4] = "GoldRainbow", [5] = "Shiny" }
+
+                for _, z in ipairs(order) do
                     if isZoneUnlocked(z) then
-                        local okW, isAct = pcall(Weather.Active, z, serverNow)
-                        if okW and isAct then
-                            activeWeatherZone = z
-                            break
+                        local perkName = (zonesMeta[z] and zonesMeta[z].Perk) or defaultPerks[z]
+                        if (not allowedSet) or (perkName and allowedSet[perkName]) then
+                            local okW, isAct = pcall(Weather.Active, z, serverNow)
+                            if okW and isAct then
+                                activeWeatherZone = z
+                                break
+                            end
                         end
                     end
                 end

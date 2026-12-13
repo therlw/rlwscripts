@@ -83,6 +83,8 @@ function Context.New(opts)
             OptimizeChristmasRng = false,
 
             BestAreaMode = "Weather Akıllı (En İyi Açık)",
+            WeatherPriority = "Akıllı Gelişim (Coins/Roll -> Nadir)",
+            AllowedWeathers = { "MoreCoins", "RollFaster", "GoldRainbow", "Shiny" },
             AutoTeleportBestArea = false,
             AutoBuyNextArea = false,
 

@@ -263,12 +263,15 @@ function ChristmasRngCoordinator.Init(ctx)
             local weatherTxt = "Yok"
             if M.Util_ChristmasRngWeather and M.Util_ChristmasRngWeather.Active then
                 local sNow = workspace:GetServerTimeNow()
+                local activeList = {}
                 for z = 2, 5 do
                     local okW, act = pcall(M.Util_ChristmasRngWeather.Active, z, sNow)
                     if okW and act then
-                        weatherTxt = "Bölge " .. tostring(z)
-                        break
+                        table.insert(activeList, "B" .. tostring(z))
                     end
+                end
+                if #activeList > 0 then
+                    weatherTxt = table.concat(activeList, "+")
                 end
             end
 

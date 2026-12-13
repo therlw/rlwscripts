@@ -178,13 +178,58 @@ function ChristmasRngTab.Init(ctx)
     UI.createBoundDropdown(Tab, {
         name = "En İyi Bölge Seçim Mantığı",
         flag = "XRBestAreaMode",
-        options = { "Weather Akıllı (En İyi Açık)", "En Yüksek Açık Bölge", "Hub (Bölge 1 / Makineler)" },
+        options = {
+            "Weather Akıllı (En İyi Açık)",
+            "En Yüksek Açık Bölge",
+            "Bölge 5 (3x Shiny)",
+            "Bölge 4 (3x Gold/RB)",
+            "Bölge 3 (3x Coins)",
+            "Bölge 2 (2x Roll Speed)",
+            "Hub (Bölge 1 / Makineler)",
+        },
         value = XR.BestAreaMode or "Weather Akıllı (En İyi Açık)",
-        description = "Aktif Weather çarpanı olan açık bölgeye öncelik verir (2x Roll Speed / 3x Coins vb.)",
+        description = "Boşta gidilecek bölgeyi belirler (Weather Akıllı seçiliyse aşağıdaki önceliği kullanır)",
     }, function()
         return XR.BestAreaMode
     end, function(v)
         XR.BestAreaMode = v
+    end)
+
+    UI.createBoundDropdown(Tab, {
+        name = "Weather Önceliği (Çakışırsa)",
+        flag = "XRWeatherPriority",
+        options = {
+            "Akıllı Gelişim (Coins/Roll -> Nadir)",
+            "3x Coins (Bölge 3) Öncelikli",
+            "2x Roll Speed (Bölge 2) Öncelikli",
+            "3x Gold & Rainbow (Bölge 4) Öncelikli",
+            "3x Shiny (Bölge 5) Öncelikli",
+        },
+        value = XR.WeatherPriority or "Akıllı Gelişim (Coins/Roll -> Nadir)",
+        description = "Aynı anda birden fazla Weather aktif olursa hangisinin tercih edileceğini belirler",
+    }, function()
+        return XR.WeatherPriority
+    end, function(v)
+        XR.WeatherPriority = v
+    end)
+
+    UI.createBoundDropdown(Tab, {
+        name = "Takip Edilecek Weather'lar",
+        flag = "XRAllowedWeathers",
+        options = { "MoreCoins", "RollFaster", "GoldRainbow", "Shiny" },
+        labels = {
+            ["MoreCoins"] = "Bölge 3: 3x RNG Coins",
+            ["RollFaster"] = "Bölge 2: 2x Roll Speed",
+            ["GoldRainbow"] = "Bölge 4: 3x Gold & Rainbow",
+            ["Shiny"] = "Bölge 5: 3x Shiny",
+        },
+        value = XR.AllowedWeathers or { "MoreCoins", "RollFaster", "GoldRainbow", "Shiny" },
+        multiSelect = true,
+        description = "Weather Akıllı modunun hangi aktif hava durumlarına gideceğini seçer",
+    }, function()
+        return XR.AllowedWeathers
+    end, function(v)
+        XR.AllowedWeathers = v
     end)
 
     UI.createBoundToggle(Tab, {
