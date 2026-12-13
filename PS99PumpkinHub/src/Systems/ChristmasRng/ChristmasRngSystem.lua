@@ -233,22 +233,53 @@ function ChristmasRngSystem.Init(ctx)
         local model = Net.GetChristmasRngModel()
         local World = getWorldMod()
         local curZone = Net.GetChristmasRngZone()
+        local isTeleport = (Move.GetMode and Move.GetMode() == "Teleport")
 
+        if isTeleport then
+            local destPos = targetPos or getZoneSafePos(targetZone)
+            if not destPos then return curZone == targetZone end
+
+            local _, hrp = Utils.getCharacterParts()
+            if not hrp then return false end
+            if curZone == targetZone
+                and Utils.flatDist(hrp.Position, destPos) <= (arrivalDist or 6.0)
+                and math.abs(hrp.Position.Y - destPos.Y) <= 24 then
+                return true
+            end
+
+            local grounded = requestStreamFloorAt(destPos) or destPos
+            if not Move.TeleportTo(grounded, 3.3) then
+                return false
+            end
+            if curZone ~= targetZone then
+                task.wait(0.08)
+            end
+            return Net.GetChristmasRngZone() == targetZone
+        end
+
+        -- Legit Walk cross-zone navigation (supports bridge-connected zones when Return2..5 is absent)
         if curZone ~= targetZone then
             if curZone >= 2 then
                 local retPortal = model and World and World.Return and World.Return(model, curZone)
                 local retPart = retPortal and World.PortalPart and World.PortalPart(retPortal)
                 if retPart then
                     Move.MoveTo(retPart.Position, 6.0, 3.2, abortCheckFn)
-                end
-                local okHub = Net.InvokeChristmasRngCustom("ChristmasRng_Hub")
-                if okHub then
-                    local waitUntil = os.clock() + 2.2
-                    while os.clock() < waitUntil and Net.GetChristmasRngZone() ~= 1 do
-                        if abortCheckFn and abortCheckFn() then return false end
-                        task.wait(0.08)
+                    local okHub = Net.InvokeChristmasRngCustom("ChristmasRng_Hub")
+                    if okHub == true then
+                        local waitUntil = os.clock() + 2.2
+                        while os.clock() < waitUntil and Net.GetChristmasRngZone() ~= 1 do
+                            if abortCheckFn and abortCheckFn() then return false end
+                            task.wait(0.08)
+                        end
+                        task.wait(0.15)
                     end
-                    task.wait(0.15)
+                elseif targetZone == 1 and targetPos then
+                    Move.MoveTo(targetPos, arrivalDist or 8.0, 3.2, abortCheckFn)
+                else
+                    local hubDest = getZoneSafePos(1)
+                    if hubDest then
+                        Move.MoveTo(hubDest, 10.0, 3.2, abortCheckFn)
+                    end
                 end
                 curZone = Net.GetChristmasRngZone()
             end
@@ -261,13 +292,15 @@ function ChristmasRngSystem.Init(ctx)
                 end
                 if abortCheckFn and abortCheckFn() then return false end
                 local okP = Net.InvokeChristmasRngCustom("ChristmasRng_Portal", targetZone)
-                if okP then
+                if okP == true then
                     local waitUntil = os.clock() + 2.4
                     while os.clock() < waitUntil and Net.GetChristmasRngZone() ~= targetZone do
                         if abortCheckFn and abortCheckFn() then return false end
                         task.wait(0.08)
                     end
                     task.wait(0.18)
+                elseif targetPos then
+                    Move.MoveTo(targetPos, arrivalDist or 6.0, 3.2, abortCheckFn)
                 end
             end
 
@@ -287,10 +320,6 @@ function ChristmasRngSystem.Init(ctx)
             return true
         end
 
-        if Move.GetMode and Move.GetMode() == "Teleport" then
-            local grounded = requestStreamFloorAt(targetPos) or targetPos
-            return Move.TeleportTo(grounded, 3.3)
-        end
         return Move.MoveTo(targetPos, arrivalDist or 6.0, 3.2, abortCheckFn)
     end
 
@@ -1635,7 +1664,7 @@ function ChristmasRngSystem.Init(ctx)
                         item = item,
                         amt = amt,
                         oneIn = oneIn,
-                        isRareHard = (oneIn >= 1500) or (isRb and isSh),
+                        isRareHard = (oneIn >= 50000) or (isRb and isSh),
                         isRareSpecies = (oneIn >= 250),
                         price = (isSellable and priceEach) or 0,
                         dmg = dmg,
@@ -1698,15 +1727,22 @@ function ChristmasRngSystem.Init(ctx)
                 end
             end
 
+            local alreadyKeptForRow = rec.amt - qty
+            if rec.isRareSpecies and alreadyKeptForRow > 0 then
+                keptRareSpecies[rec.id] = (keptRareSpecies[rec.id] or 0) + alreadyKeptForRow
+            end
+
             if protectRares and qty > 0 then
                 if rec.isRareHard then
                     qty = 0
-                elseif rec.isRareSpecies and not keptRareSpecies[rec.id] then
-                    keptRareSpecies[rec.id] = true
-                    qty = math.max(0, qty - 1)
+                elseif rec.isRareSpecies then
+                    local haveSpecies = keptRareSpecies[rec.id] or 0
+                    if haveSpecies < 2 then
+                        local extraKeep = math.min(qty, 2 - haveSpecies)
+                        keptRareSpecies[rec.id] = haveSpecies + extraKeep
+                        qty = qty - extraKeep
+                    end
                 end
-            elseif rec.isRareSpecies and keptSoFar > 0 then
-                keptRareSpecies[rec.id] = true
             end
 
             if rec.sellable and qty > 0 then
