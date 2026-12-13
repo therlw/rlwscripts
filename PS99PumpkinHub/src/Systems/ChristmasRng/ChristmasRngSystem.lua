@@ -1386,9 +1386,9 @@ function ChristmasRngSystem.Init(ctx)
         local entryCombatDmg = 0
         local entryIsChase = false
         if entry and type(entry.Pet) == "table" then
-            local okObj, dmg, chase = pcall(function()
-                if M.Types and M.Types.From and DmgMod and DmgMod.Compute then
-                    local petObj = M.Types.From("Pet", table.clone(entry.Pet))
+            if M.ItemsTypes and M.ItemsTypes.From and DmgMod and DmgMod.Compute then
+                local okObj, dmg, chase = pcall(function()
+                    local petObj = M.ItemsTypes.From("Pet", table.clone(entry.Pet))
                     if petObj then
                         local d = tonumber(DmgMod.Compute(petObj, bestRefDmg)) or 0
                         local isC = (petObj.IsHuge and petObj:IsHuge() == true)
@@ -1397,17 +1397,20 @@ function ChristmasRngSystem.Init(ctx)
                             or ((petObj.GetExclusiveLevel and petObj:GetExclusiveLevel() or 0) >= 4)
                         return d, isC == true
                     end
+                    return nil
+                end)
+                if okObj and dmg ~= nil then
+                    return dmg, chase == true
                 end
-                return 0, false
-            end)
-            if okObj then
-                entryCombatDmg = dmg
-                entryIsChase = chase
-            elseif type(entry.Pet.id) == "string" then
+            end
+            if type(entry.Pet.id) == "string" then
                 local dirPet = M.Directory and M.Directory.Pets and M.Directory.Pets[entry.Pet.id]
                 entryIsChase = (dirPet and (dirPet.huge == true or (dirPet.exclusiveLevel or 0) >= 4)) == true
                     or entry.Pet.id:sub(1, 5) == "Huge "
                     or entry.Pet.id:sub(1, 8) == "Titanic "
+                if entryIsChase and bestRefDmg > 0 then
+                    entryCombatDmg = bestRefDmg * 1.25
+                end
             end
         end
         return entryCombatDmg, entryIsChase

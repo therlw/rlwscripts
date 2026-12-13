@@ -91,6 +91,7 @@ function NetworkBridge.Init(ctx)
         WorkerItem = safeReq(Items, "WorkerItem"),
         EggFarmItem = safeReq(Items, "EggFarmItem"),
         CurrencyItem = safeReq(Items, "CurrencyItem"),
+        ItemsTypes = safeReq(Items, "Types"),
         PetUtil = safeReq(Util, "PetUtil"),
         FarmingTypes = safeReq(Types, "Farming"),
 
