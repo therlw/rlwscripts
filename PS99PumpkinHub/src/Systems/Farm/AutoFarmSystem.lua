@@ -40,6 +40,9 @@ function AutoFarmSystem.Init(ctx)
         _ownsVip = false,
         _lastVipCheckAt = 0,
         _lastOrbAt = 0,
+        _orbMapCache = nil,
+        _lastOrbMapScanAt = 0,
+        _orbFallbackSentAt = {},
         _lastUltAt = 0,
         _lastAreaAt = 0,
         _lastWorldAt = 0,
@@ -527,18 +530,78 @@ function AutoFarmSystem.Init(ctx)
         end
     end
 
+    local function findOrbCmdsMap()
+        if FarmSys._orbMapCache then
+            return FarmSys._orbMapCache
+        end
+        local now = os.clock()
+        if now - (FarmSys._lastOrbMapScanAt or 0) < 4.0 then
+            return nil
+        end
+        FarmSys._lastOrbMapScanAt = now
+        if type(getgc) ~= "function" or type(islclosure) ~= "function" or type(debug) ~= "table" or type(debug.getupvalues) ~= "function" then
+            return nil
+        end
+        for _, fn in ipairs(getgc()) do
+            if type(fn) == "function" and islclosure(fn) then
+                local okS, s = pcall(debug.info, fn, "s")
+                if okS and type(s) == "string" and string.find(s, "OrbCmds", 1, true) and not string.find(s, "OrbCmds.Orb", 1, true) then
+                    local okU, ups = pcall(debug.getupvalues, fn)
+                    if okU and type(ups) == "table" then
+                        for _, v in pairs(ups) do
+                            if type(v) == "table" and getmetatable(v) == nil then
+                                local _, firstV = next(v)
+                                if type(firstV) == "table" and rawget(firstV, "_id") ~= nil and rawget(firstV, "_cframePhysics") ~= nil then
+                                    FarmSys._orbMapCache = v
+                                    return v
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return nil
+    end
+
     local function stepCollectOrbs()
         if not States.Farm.AutoCollectOrbs then return end
-        if os.clock() - FarmSys._lastOrbAt < 0.35 then return end
-        FarmSys._lastOrbAt = os.clock()
+        local now = os.clock()
+        if now - FarmSys._lastOrbAt < 0.35 then return end
+        FarmSys._lastOrbAt = now
 
         local things = workspace:FindFirstChild("__THINGS")
         local orbsFolder = things and things:FindFirstChild("Orbs")
-        if orbsFolder then
+        local hasWorkspaceOrbs = orbsFolder and #orbsFolder:GetChildren() > 0
+
+        local orbMap = FarmSys._orbMapCache or (hasWorkspaceOrbs and findOrbCmdsMap()) or nil
+        if orbMap then
+            local serverNow = workspace:GetServerTimeNow()
+            local despawnY = (workspace.FallenPartsDestroyHeight or -500) - 50
+            local collectedBatch = 0
+            for _, orb in pairs(orbMap) do
+                if type(orb) == "table" and not orb._destroyed and not orb._collected then
+                    local age = serverNow - (tonumber(orb._timestamp) or serverNow)
+                    if age >= (tonumber(orb._pickupDelay) or 0) then
+                        if type(orb.Collect) == "function" then
+                            pcall(orb.Collect, orb, nil, nil, true)
+                        else
+                            orb._collected = true
+                        end
+                        orb._cframePhysics = CFrame.new(0, despawnY, 0)
+                        collectedBatch = collectedBatch + 1
+                        if collectedBatch >= 150 then break end
+                    end
+                end
+            end
+        elseif hasWorkspaceOrbs then
+            -- Fallback if OrbCmds upvalue map isn't cached yet
             local ids = {}
             for _, ch in ipairs(orbsFolder:GetChildren()) do
                 local idNum = tonumber(ch.Name)
-                if idNum then
+                local lastSent = idNum and FarmSys._orbFallbackSentAt[idNum] or nil
+                if idNum and (not lastSent or now - lastSent >= 5.0) then
+                    FarmSys._orbFallbackSentAt[idNum] = now
                     table.insert(ids, idNum)
                     if #ids >= 100 then break end
                 end
