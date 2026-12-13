@@ -1581,10 +1581,14 @@ function ChristmasRngSystem.Init(ctx)
         end
 
         -- Final safeguard: if AutoEquip is enabled and team still has empty slots with pets waiting in bag, equip best
+        -- (throttled to 30s so we do not spam MN_Tune when the server itself stops equipping below client teamTarget)
         if protectTeam and snap.totalEquipped < snap.teamTarget and snap.totalBagUnits > snap.totalEquipped then
-            if PetCmds and PetCmds.EquipBest and (not PetCmds.IsAutoEquipEnabled or PetCmds.IsAutoEquipEnabled()) then
-                Cooldowns.LastStationPutAt = now
-                pcall(PetCmds.EquipBest)
+            if (now - (Cooldowns.LastEquipBestRecoveryAt or 0)) >= 30.0 then
+                if PetCmds and PetCmds.EquipBest and (not PetCmds.IsAutoEquipEnabled or PetCmds.IsAutoEquipEnabled()) then
+                    Cooldowns.LastEquipBestRecoveryAt = now
+                    Cooldowns.LastStationPutAt = now
+                    pcall(PetCmds.EquipBest)
+                end
             end
         end
         return false
