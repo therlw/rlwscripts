@@ -132,6 +132,7 @@ function ChristmasRngTab.Init(ctx)
                 AutoBreakLuckChests = true,
                 AutoFindElf = true,
                 AutoPlaceBestPetsInStations = true,
+                ProtectTeamPetsForStations = true,
                 AutoSwapWeakerStationPets = true,
                 AutoClaimStations = true,
                 AutoCraftChristmasPotions = true,
@@ -439,6 +440,17 @@ function ChristmasRngTab.Init(ctx)
         return XR.AutoPlaceBestPetsInStations
     end, function(v)
         XR.AutoPlaceBestPetsInStations = (v == true)
+    end)
+
+    UI.createBoundToggle(Tab, {
+        name = "Takım Petlerini İstasyona Koyma (Koru)",
+        flag = "XRProtectTeamStations",
+        value = XR.ProtectTeamPetsForStations,
+        description = "Aktif takımdaki ve en güçlü takım slotundaki petleri istasyona koymaz; eksildiyse istasyondan geri çekip takımı tamamlar",
+    }, function()
+        return XR.ProtectTeamPetsForStations
+    end, function(v)
+        XR.ProtectTeamPetsForStations = (v == true)
     end)
 
     UI.createBoundToggle(Tab, {

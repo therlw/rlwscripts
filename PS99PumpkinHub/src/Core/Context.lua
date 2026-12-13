@@ -109,6 +109,7 @@ function Context.New(opts)
             AutoFindElf = false,
 
             AutoPlaceBestPetsInStations = false,
+            ProtectTeamPetsForStations = true,
             AutoSwapWeakerStationPets = true,
             AutoClaimStations = false,
             StationClaimMinItems = 1,

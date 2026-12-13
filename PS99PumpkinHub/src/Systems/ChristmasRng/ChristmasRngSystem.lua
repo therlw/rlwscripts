@@ -1173,52 +1173,257 @@ function ChristmasRngSystem.Init(ctx)
     --------------------------------------------------------------------
     -- Helper: Ranked Inventory Pets for Stations vs Selling
     --------------------------------------------------------------------
-    local function getRankedStationPets()
+    local function computeStationFactorForDamage(stationDmg, zone, StationsUtil)
+        local refMap = StationsUtil and StationsUtil.ZONE_REFERENCE_DAMAGE
+        local zoneRef = (type(refMap) == "table" and tonumber(refMap[zone])) or 1000000
+        local fMin = (StationsUtil and tonumber(StationsUtil.PET_FACTOR_MIN)) or 0.25
+        local fMax = (StationsUtil and tonumber(StationsUtil.PET_FACTOR_MAX)) or 2
+        return math.clamp(math.sqrt(math.max(0, tonumber(stationDmg) or 0) / math.max(1, zoneRef)), fMin, fMax)
+    end
+
+    local function getTeamEquipState()
+        local M = Net.Mod
+        local PetCmds = M.PetCmds
+        local PetEquipCmds = M.PetEquipCmds
+        local maxEq = (PetEquipCmds and PetEquipCmds.GetMaxEquipped and tonumber(PetEquipCmds.GetMaxEquipped())) or 15
+        local instCap = maxEq
+        if PetEquipCmds and PetEquipCmds.GetInstanceEquipCap then
+            local okCap, cap = pcall(PetEquipCmds.GetInstanceEquipCap)
+            if okCap and type(cap) == "number" and cap > 0 then
+                instCap = cap
+            end
+        end
+        local teamTarget = math.max(1, math.floor(math.min(maxEq, instCap)))
+
+        local equippedByUid = {}
+        local totalEquipped = 0
+        if PetCmds and PetCmds.GetEquippedItems then
+            local okEq, items = pcall(PetCmds.GetEquippedItems)
+            if okEq and type(items) == "table" then
+                for _, item in ipairs(items) do
+                    local uid = item and ((item.GetUID and item:GetUID()) or item._uid)
+                    if uid ~= nil then
+                        local k = tostring(uid)
+                        equippedByUid[k] = (equippedByUid[k] or 0) + 1
+                        totalEquipped = totalEquipped + 1
+                    end
+                end
+            end
+        end
+
+        return teamTarget, totalEquipped, equippedByUid
+    end
+
+    local function getStationInventorySnapshot(protectTeam)
         local M = Net.Mod
         local Inv = M.InventoryCmds
         local StationsUtil = M.Util_ChristmasRngStations
         local DmgMod = M.RngInstanceDamage
         if not Inv or not Inv.Container or not StationsUtil or not StationsUtil.CanStation then
-            return {}
+            return nil
         end
         local container = Inv.Container()
-        if not container then return {} end
+        if not container then return nil end
 
         local bestRefDmg = (StationsUtil.BestDamage and StationsUtil.BestDamage(LocalPlayer)) or 0
-        local list = {}
+        local dmgMult = math.max(1e-9, tonumber(Net.GetFFlag("ChristmasRng_DamageMult", 1)) or 1)
+        local floorRank = 1
+        if DmgMod and DmgMod.DamageAtRank and DmgMod.Ladder then
+            local okL, lad = pcall(DmgMod.Ladder)
+            if okL and type(lad) == "table" and #lad > 0 then
+                local okR, rDmg = pcall(DmgMod.DamageAtRank, #lad)
+                if okR and type(rDmg) == "number" then floorRank = rDmg end
+            end
+        end
+
+        local teamTarget, totalEquipped, equippedByUid = getTeamEquipState()
+        local allPets = {}
+        local totalBagUnits = 0
+
         for uid, item in pairs(container:All() or {}) do
             if item.IsA and item:IsA("Pet") then
+                local uidStr = tostring(uid)
+                local amt = math.max(1, math.floor(tonumber(item.GetAmount and item:GetAmount() or 1) or 1))
+                totalBagUnits = totalBagUnits + amt
+
                 local okC, canSt = pcall(StationsUtil.CanStation, item)
-                if okC and canSt == true then
-                    local dmg = 1
-                    if DmgMod and DmgMod.Compute then
-                        local okD, d = pcall(DmgMod.Compute, item, bestRefDmg)
-                        if okD and type(d) == "number" then dmg = d end
+                local eqCount = equippedByUid[uidStr] or 0
+                local excl = (item.GetExclusiveLevel and item:GetExclusiveLevel()) or 0
+                local isChase = (item.IsHuge and item:IsHuge() == true)
+                    or (item.IsTitanic and item:IsTitanic() == true)
+                    or (item.IsGargantuan and item:IsGargantuan() == true)
+                    or (excl >= 4)
+
+                local combatDmg = 1
+                local dmgZero = 1
+                if DmgMod and DmgMod.Compute then
+                    local okD, d = pcall(DmgMod.Compute, item, bestRefDmg)
+                    if okD and type(d) == "number" then combatDmg = d end
+                    local okZ, dz = pcall(DmgMod.Compute, item, 0)
+                    if okZ and type(dz) == "number" then dmgZero = dz end
+                end
+
+                local stationDmg = math.max(dmgZero, floorRank) / dmgMult
+                if excl == 4 and bestRefDmg > 0 then
+                    stationDmg = math.max(stationDmg, (bestRefDmg * (StationsUtil.HUGE_STATION_SHARE or 0.8)) / dmgMult)
+                end
+
+                table.insert(allPets, {
+                    uid = uid,
+                    uidStr = uidStr,
+                    item = item,
+                    amt = amt,
+                    reserved = 0,
+                    avail = amt,
+                    eqCount = eqCount,
+                    canSt = (okC and canSt == true),
+                    combatDmg = combatDmg,
+                    stationDmg = stationDmg,
+                    excl = excl,
+                    isChase = isChase == true,
+                    locked = (item.IsLocked and item:IsLocked()) == true,
+                })
+            end
+        end
+
+        table.sort(allPets, function(a, b)
+            if a.combatDmg ~= b.combatDmg then return a.combatDmg > b.combatDmg end
+            if a.excl ~= b.excl then return a.excl > b.excl end
+            return a.uidStr < b.uidStr
+        end)
+
+        -- Determine the N-th strongest combat pet damage in inventory (0 if bag has fewer than teamTarget units)
+        local weakestTopTeamDmg = 0
+        local running = 0
+        for _, pet in ipairs(allPets) do
+            running = running + pet.amt
+            if running >= teamTarget then
+                weakestTopTeamDmg = pet.combatDmg
+                break
+            end
+        end
+
+        if protectTeam then
+            local totalReservedForTeam = 0
+            -- 1. Never pull any unit currently equipped in Takımın
+            for _, pet in ipairs(allPets) do
+                if pet.eqCount > 0 then
+                    pet.reserved = math.min(pet.amt, pet.eqCount)
+                    totalReservedForTeam = totalReservedForTeam + pet.reserved
+                end
+            end
+
+            -- 2. Reserve top combat pets for any missing team slots (e.g. while recovering < teamTarget)
+            local missingSlots = math.max(0, teamTarget - totalReservedForTeam)
+            if missingSlots > 0 then
+                for _, pet in ipairs(allPets) do
+                    local freeUnits = math.max(0, pet.amt - pet.reserved)
+                    if freeUnits > 0 then
+                        local take = math.min(missingSlots, freeUnits)
+                        pet.reserved = pet.reserved + take
+                        missingSlots = missingSlots - take
+                        if missingSlots <= 0 then break end
                     end
-                    if item.GetExclusiveLevel and item:GetExclusiveLevel() == 4 then
-                        dmg = math.max(dmg, bestRefDmg * (StationsUtil.HUGE_STATION_SHARE or 0.8))
-                    end
-                    local locked = item.IsLocked and item:IsLocked() or false
-                    local amt = (item.GetAmount and item:GetAmount()) or 1
-                    local isChase = (item.IsHuge and item:IsHuge()) or (item.IsTitanic and item:IsTitanic()) or (item.IsGargantuan and item:IsGargantuan())
-                    table.insert(list, {
-                        uid = uid,
-                        item = item,
-                        dmg = dmg,
-                        amt = amt,
-                        locked = locked,
-                        isChase = isChase == true,
-                    })
+                end
+            end
+
+            -- 3. Keep 1 copy of the #1 non-Chase BestDamage anchor pet in bag so BestDamage never drops
+            for _, pet in ipairs(allPets) do
+                if not pet.isChase and pet.combatDmg > 1 then
+                    pet.reserved = math.min(pet.amt, math.max(pet.reserved, 1))
+                    break
                 end
             end
         end
 
-        -- Sort strongest first; prefer unlocked / high damage so best pets go into highest zone!
-        table.sort(list, function(a, b)
-            if a.dmg ~= b.dmg then return a.dmg > b.dmg end
-            return tostring(a.uid) < tostring(b.uid)
-        end)
-        return list
+        local stationPets = {}
+        for _, pet in ipairs(allPets) do
+            pet.avail = math.max(0, pet.amt - pet.reserved)
+            if pet.canSt and pet.avail > 0 then
+                table.insert(stationPets, pet)
+            end
+        end
+
+        return {
+            bestRefDmg = bestRefDmg,
+            teamTarget = teamTarget,
+            totalEquipped = totalEquipped,
+            totalBagUnits = totalBagUnits,
+            weakestTopTeamDmg = weakestTopTeamDmg,
+            stationPets = stationPets,
+        }
+    end
+
+    local function pickBestForZone(zone, stationPets, StationsUtil, excludeUidSet)
+        local bestCand = nil
+        local bestFactor = -1
+        for _, cand in ipairs(stationPets) do
+            if cand.avail > 0 and not (excludeUidSet and excludeUidSet[cand.uidStr]) then
+                local f = computeStationFactorForDamage(cand.stationDmg, zone, StationsUtil)
+                local better = false
+                if f > bestFactor + 1e-6 then
+                    better = true
+                elseif math.abs(f - bestFactor) <= 1e-6 and bestCand then
+                    -- Tied on factor (e.g. both hit 2.00x cap): keep Huges/stronger stat pets out of lower zones
+                    if cand.isChase ~= bestCand.isChase then
+                        better = (not cand.isChase)
+                    elseif cand.stationDmg ~= bestCand.stationDmg then
+                        better = cand.stationDmg < bestCand.stationDmg
+                    elseif cand.locked ~= bestCand.locked then
+                        better = (not cand.locked)
+                    end
+                end
+                if better then
+                    bestCand = cand
+                    bestFactor = f
+                end
+            end
+        end
+        return bestCand, bestFactor
+    end
+
+    local function inspectStationedEntry(entry, bestRefDmg, M, DmgMod)
+        local entryCombatDmg = 0
+        local entryIsChase = false
+        if entry and type(entry.Pet) == "table" then
+            local okObj, dmg, chase = pcall(function()
+                if M.Types and M.Types.From and DmgMod and DmgMod.Compute then
+                    local petObj = M.Types.From("Pet", table.clone(entry.Pet))
+                    if petObj then
+                        local d = tonumber(DmgMod.Compute(petObj, bestRefDmg)) or 0
+                        local isC = (petObj.IsHuge and petObj:IsHuge() == true)
+                            or (petObj.IsTitanic and petObj:IsTitanic() == true)
+                            or (petObj.IsGargantuan and petObj:IsGargantuan() == true)
+                            or ((petObj.GetExclusiveLevel and petObj:GetExclusiveLevel() or 0) >= 4)
+                        return d, isC == true
+                    end
+                end
+                return 0, false
+            end)
+            if okObj then
+                entryCombatDmg = dmg
+                entryIsChase = chase
+            elseif type(entry.Pet.id) == "string" then
+                local dirPet = M.Directory and M.Directory.Pets and M.Directory.Pets[entry.Pet.id]
+                entryIsChase = (dirPet and (dirPet.huge == true or (dirPet.exclusiveLevel or 0) >= 4)) == true
+                    or entry.Pet.id:sub(1, 5) == "Huge "
+                    or entry.Pet.id:sub(1, 8) == "Titanic "
+            end
+        end
+        return entryCombatDmg, entryIsChase
+    end
+
+    local function moveAndInvokeStation(z, World, remoteName, arg2)
+        local model = Net.GetChristmasRngModel()
+        local st = model and World and World.StationName and model:FindFirstChild(World.StationName(z), true)
+        local stPos = Utils.getInstancePos(st)
+        if stPos then
+            if not moveToChristmasZone(z, stPos, 18.0, function() return not States.ChristmasRng.AutoPlaceBestPetsInStations end) then
+                return false
+            end
+        end
+        Cooldowns.LastStationPutAt = os.clock()
+        return Net.InvokeChristmasRngCustom(remoteName, z, arg2) == true
     end
 
     --------------------------------------------------------------------
@@ -1238,89 +1443,145 @@ function ChristmasRngSystem.Init(ctx)
 
         local M = Net.Mod
         local StationsUtil = M.Util_ChristmasRngStations
+        local DmgMod = M.RngInstanceDamage
+        local PetCmds = M.PetCmds
         local save = Net.GetSave()
         if not StationsUtil or not save or type(save.ChristmasRng) ~= "table" then
             return false
         end
         local stationsSave = type(save.ChristmasRng.Stations) == "table" and save.ChristmasRng.Stations or {}
-        local bestRefDmg = StationsUtil.BestDamage and StationsUtil.BestDamage(LocalPlayer) or 0
-
-        local rankedBag = getRankedStationPets()
-        if #rankedBag == 0 then return false end
+        local protectTeam = (States.ChristmasRng.ProtectTeamPetsForStations ~= false)
+        local snap = getStationInventorySnapshot(protectTeam)
+        if not snap then return false end
 
         local World = getWorldMod()
-        local bagIdx = 1
+        local bestRefDmg = snap.bestRefDmg
 
-        -- Fill / upgrade Zones from highest unlocked to lowest (5 -> 4 -> 3 -> 2)
-        for z = 5, 2, -1 do
-            if isZoneUnlocked(z) then
-                local rec = stationsSave[StationsUtil.Key(z)]
-                local maxSlots = StationsUtil.Slots(LocalPlayer, z)
-                local usedSlots = StationsUtil.Used(rec)
-
-                -- Find weakest currently stationed entry if zone is full & auto-swap is enabled
-                local weakestEntry = nil
-                local weakestFactor = math.huge
-                if rec and type(rec.Entries) == "table" then
-                    for entryId, entry in pairs(rec.Entries) do
-                        if type(entry) == "table" then
-                            local f = StationsUtil.PetFactor(entry.Pet, z, bestRefDmg)
-                            if f < weakestFactor then
-                                weakestFactor = f
-                                weakestEntry = { id = entryId, factor = f }
+        -- Pass 1 (ProtectTeam): Pull stationed pets that are stronger than the weakest top-N bag pet
+        -- (or any stationed pet if total bag units < teamTarget) starting from lowest zone (2..5).
+        if protectTeam then
+            local canRecoverEmptyTeam = (snap.totalEquipped < snap.teamTarget and snap.totalBagUnits < snap.teamTarget)
+            for z = 2, 5 do
+                if isZoneUnlocked(z) then
+                    local rec = stationsSave[StationsUtil.Key(z)]
+                    if rec and type(rec.Entries) == "table" then
+                        local pullId = nil
+                        local pullBestCombat = 0
+                        for entryId, entry in pairs(rec.Entries) do
+                            if type(entry) == "table" then
+                                local eDmg = inspectStationedEntry(entry, bestRefDmg, M, DmgMod)
+                                if (eDmg > snap.weakestTopTeamDmg + 0.5 or canRecoverEmptyTeam) and eDmg >= pullBestCombat then
+                                    pullBestCombat = eDmg
+                                    pullId = entryId
+                                end
                             end
+                        end
+                        if pullId then
+                            if moveAndInvokeStation(z, World, "ChristmasRng_StationPull", pullId) then
+                                task.wait(0.2)
+                                if PetCmds and PetCmds.EquipBest and ((PetCmds.IsAutoEquipEnabled and PetCmds.IsAutoEquipEnabled()) or snap.totalEquipped < snap.teamTarget) then
+                                    pcall(PetCmds.EquipBest)
+                                end
+                                ctx.Runtime.Status.Event = string.format("Takım koruması: Zone %d istasyondan güçlü pet geri çekildi", z)
+                                return true
+                            end
+                            return false
                         end
                     end
                 end
+            end
+        end
 
-                local freeSlots = math.max(0, maxSlots - usedSlots)
-                if freeSlots > 0 and rankedBag[bagIdx] then
-                    local uidsToPut = {}
-                    while freeSlots > 0 and rankedBag[bagIdx] do
-                        table.insert(uidsToPut, rankedBag[bagIdx].uid)
-                        bagIdx = bagIdx + 1
-                        freeSlots = freeSlots - 1
-                    end
-                    if #uidsToPut > 0 then
-                        local model = Net.GetChristmasRngModel()
-                        local st = model and World and World.StationName and model:FindFirstChild(World.StationName(z), true)
-                        local stPos = Utils.getInstancePos(st)
-                        if stPos then
-                            if not moveToChristmasZone(z, stPos, 18.0, function() return not States.ChristmasRng.AutoPlaceBestPetsInStations end) then
-                                return false
+        -- Pass 2: Fill empty unlocked Station slots from highest zone (5 -> 4 -> 3 -> 2)
+        if #snap.stationPets > 0 then
+            for z = 5, 2, -1 do
+                if isZoneUnlocked(z) then
+                    local rec = stationsSave[StationsUtil.Key(z)]
+                    local maxSlots = StationsUtil.Slots(LocalPlayer, z)
+                    local usedSlots = StationsUtil.Used(rec)
+                    local freeSlots = math.max(0, maxSlots - usedSlots)
+                    if freeSlots > 0 then
+                        local uidsToPut = {}
+                        local batchSeenUid = {}
+                        while freeSlots > 0 do
+                            local cand = pickBestForZone(z, snap.stationPets, StationsUtil, batchSeenUid)
+                            if not cand then break end
+                            table.insert(uidsToPut, cand.uid)
+                            batchSeenUid[cand.uidStr] = true
+                            cand.avail = cand.avail - 1
+                            freeSlots = freeSlots - 1
+                        end
+                        if #uidsToPut > 0 then
+                            if moveAndInvokeStation(z, World, "ChristmasRng_StationPut", uidsToPut) then
+                                if protectTeam and snap.totalEquipped < snap.teamTarget and PetCmds and PetCmds.EquipBest and (not PetCmds.IsAutoEquipEnabled or PetCmds.IsAutoEquipEnabled()) then
+                                    task.wait(0.15)
+                                    pcall(PetCmds.EquipBest)
+                                end
+                                ctx.Runtime.Status.Event = string.format("Placed %d Pet(s) in Zone %d Station!", #uidsToPut, z)
+                                return true
                             end
-                        end
-                        Cooldowns.LastStationPutAt = os.clock()
-                        local resOk = Net.InvokeChristmasRngCustom("ChristmasRng_StationPut", z, uidsToPut)
-                        if resOk == true then
-                            ctx.Runtime.Status.Event = string.format("Placed %d Pet(s) in Zone %d Station!", #uidsToPut, z)
-                            return true
-                        end
-                    end
-                elseif States.ChristmasRng.AutoSwapWeakerStationPets and weakestEntry and rankedBag[1] then
-                    -- Check if strongest bag pet beats the weakest stationed pet meaningfully (+0.05 factor)
-                    local candidate = rankedBag[1]
-                    local okF, candFactor = pcall(function()
-                        local data = candidate.item.SaveData and candidate.item:SaveData() or nil
-                        return data and StationsUtil.PetFactor(data, z, bestRefDmg) or 0
-                    end)
-                    if okF and type(candFactor) == "number" and candFactor > weakestEntry.factor + 0.05 then
-                        local model = Net.GetChristmasRngModel()
-                        local st = model and World and World.StationName and model:FindFirstChild(World.StationName(z), true)
-                        local stPos = Utils.getInstancePos(st)
-                        if stPos then
-                            if not moveToChristmasZone(z, stPos, 18.0, function() return not States.ChristmasRng.AutoPlaceBestPetsInStations end) then
-                                return false
-                            end
-                        end
-                        Cooldowns.LastStationPutAt = os.clock()
-                        local pullOk = Net.InvokeChristmasRngCustom("ChristmasRng_StationPull", z, weakestEntry.id)
-                        if pullOk == true then
-                            ctx.Runtime.Status.Event = string.format("Pulled weaker Zone %d Station pet for upgrade", z)
-                            return true
+                            return false
                         end
                     end
                 end
+            end
+        end
+
+        -- Pass 3: Upgrade weaker stationed pets OR free wasted Chase/Huge pets in lower zones
+        -- when an unreserved non-Chase bag pet hits at least the same PetFactor (e.g. 2.00x in Zone 2/3)
+        if States.ChristmasRng.AutoSwapWeakerStationPets and #snap.stationPets > 0 then
+            for z = 5, 2, -1 do
+                if isZoneUnlocked(z) then
+                    local rec = stationsSave[StationsUtil.Key(z)]
+                    local cand, candFactor = pickBestForZone(z, snap.stationPets, StationsUtil, nil)
+                    if cand and rec and type(rec.Entries) == "table" then
+                        local weakestEntry = nil
+                        local weakestFactor = math.huge
+                        local chaseEntry = nil
+                        local chaseFactor = math.huge
+
+                        for entryId, entry in pairs(rec.Entries) do
+                            if type(entry) == "table" then
+                                local f = StationsUtil.PetFactor(entry.Pet, z, bestRefDmg)
+                                if f < weakestFactor then
+                                    weakestFactor = f
+                                    weakestEntry = { id = entryId, factor = f }
+                                end
+                                local _, isC = inspectStationedEntry(entry, bestRefDmg, M, DmgMod)
+                                if isC and f < chaseFactor then
+                                    chaseFactor = f
+                                    chaseEntry = { id = entryId, factor = f }
+                                end
+                            end
+                        end
+
+                        local targetPull = nil
+                        local pullReason = nil
+                        if weakestEntry and candFactor > weakestEntry.factor + 0.05 then
+                            targetPull = weakestEntry.id
+                            pullReason = string.format("Pulled weaker Zone %d Station pet for upgrade", z)
+                        elseif protectTeam and chaseEntry and not cand.isChase and candFactor >= chaseEntry.factor - 0.01 then
+                            targetPull = chaseEntry.id
+                            pullReason = string.format("Pulled Zone %d Huge (non-Huge hits %.2fx)", z, candFactor)
+                        end
+
+                        if targetPull then
+                            if moveAndInvokeStation(z, World, "ChristmasRng_StationPull", targetPull) then
+                                ctx.Runtime.Status.Event = pullReason
+                                return true
+                            end
+                            return false
+                        end
+                    end
+                end
+            end
+        end
+
+        -- Final safeguard: if AutoEquip is enabled and team still has empty slots with pets waiting in bag, equip best
+        if protectTeam and snap.totalEquipped < snap.teamTarget and snap.totalBagUnits > snap.totalEquipped then
+            if PetCmds and PetCmds.EquipBest and (not PetCmds.IsAutoEquipEnabled or PetCmds.IsAutoEquipEnabled()) then
+                Cooldowns.LastStationPutAt = now
+                pcall(PetCmds.EquipBest)
             end
         end
         return false
