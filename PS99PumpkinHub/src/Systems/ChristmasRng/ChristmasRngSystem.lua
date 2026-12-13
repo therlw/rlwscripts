@@ -596,34 +596,49 @@ function ChristmasRngSystem.Init(ctx)
             return false
         end
 
-        -- Standard dice: keep highest selected standard buff active unless reserved for crafting up
-        local highestZoneNow = getHighestUnlockedZone()
-        local coinsNow = Net.GetChristmasRngCoins()
-        local stdOrder = {
-            { id = DICE_IDS.LD2, reserveIf = DICE_IDS.Mega1, recipeMin = 500, requireEndgameForReserve = true },
-            { id = DICE_IDS.LD1, reserveIf = DICE_IDS.LD2, recipeMin = 5, requireEndgameForReserve = false },
-        }
-        for _, entry in ipairs(stdOrder) do
-            if selectedUse[entry.id] then
-                local amt = Net.GetMiscCount(entry.id)
-                local canSpend = amt
-                local shouldReserve = selectedCraft[entry.reserveIf] and amt > 0
-                if shouldReserve and entry.requireEndgameForReserve then
-                    -- Crafting 1 Mega Lucky Dice takes 500 LD2 + 1M Coins; don't hoard 500 LD2 during early/mid Zones 1..3!
-                    shouldReserve = (highestZoneNow >= 4 or coinsNow >= 500000)
+        local function getStandardTimer(orderIdx, diceId)
+            if LDCmds.GetTimerForStandardIndex then
+                local okT, tVal = pcall(LDCmds.GetTimerForStandardIndex, orderIdx)
+                if okT and type(tVal) == "number" then
+                    return math.max(0, tVal)
                 end
-                if shouldReserve then
-                    canSpend = (amt > entry.recipeMin) and (amt - entry.recipeMin) or 0
+            end
+            if isStandardBuffActive(diceId) then
+                local rem = LDCmds.ComputeStandardRemaining and LDCmds.ComputeStandardRemaining() or 60
+                return math.max(1, tonumber(rem) or 60)
+            end
+            return 0
+        end
+
+        -- Standard dice: LD2 pauses LD1 in PS99 and gives +150 vs +100, so prefer LD2 (1x = 5m per refresh).
+        -- Only refresh when the tier's own timer is < 8s so timers never stack for hours.
+        local timer1 = getStandardTimer(1, DICE_IDS.LD1)
+        local timer2 = getStandardTimer(2, DICE_IDS.LD2)
+
+        if selectedUse[DICE_IDS.LD2] and timer2 < 8 then
+            local amt2 = Net.GetMiscCount(DICE_IDS.LD2)
+            if amt2 >= 1 then
+                Cooldowns.LastDiceUseAt = os.clock()
+                local okServer = Net.NetworkInvoke("LuckyDice_Consume_V3", DICE_IDS.LD2, 1)
+                if okServer == true then
+                    ctx.Runtime.Status.Event = string.format("Used 1x %s", DICE_IDS.LD2)
+                    return true
                 end
-                local activeRem = (entry.id == DICE_IDS.LD2 and LDCmds.ComputeStandardRemaining and LDCmds.ComputeStandardRemaining()) or 0
-                if canSpend >= 1 and (not isStandardBuffActive(entry.id) or activeRem < 5) then
-                    local useAmt = (entry.id == DICE_IDS.LD2 and highestZoneNow < 4) and 1 or math.min(canSpend, 5)
-                    Cooldowns.LastDiceUseAt = os.clock()
-                    local okServer = Net.NetworkInvoke("LuckyDice_Consume_V3", entry.id, useAmt)
-                    if okServer == true then
-                        ctx.Runtime.Status.Event = string.format("Used %dx %s", useAmt, entry.id)
-                        return true
-                    end
+            end
+        end
+
+        if selectedUse[DICE_IDS.LD1] and timer2 <= 3 and timer1 < 8 then
+            local amt1 = Net.GetMiscCount(DICE_IDS.LD1)
+            local canSpend1 = amt1
+            if selectedCraft[DICE_IDS.LD2] and amt1 > 0 then
+                canSpend1 = (amt1 > 5) and (amt1 - 5) or 0
+            end
+            if canSpend1 >= 1 then
+                Cooldowns.LastDiceUseAt = os.clock()
+                local okServer = Net.NetworkInvoke("LuckyDice_Consume_V3", DICE_IDS.LD1, 1)
+                if okServer == true then
+                    ctx.Runtime.Status.Event = string.format("Used 1x %s", DICE_IDS.LD1)
+                    return true
                 end
             end
         end

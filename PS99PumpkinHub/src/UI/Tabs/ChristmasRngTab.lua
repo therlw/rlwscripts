@@ -337,7 +337,7 @@ function ChristmasRngTab.Init(ctx)
         },
         value = XR.SelectedUseDice,
         multiSelect = true,
-        description = "Otomatik aktif edilecek zar türlerini seçer (üst üretim aktifse alt zarları saklar)",
+        description = "Otomatik aktif edilecek zarları seçer (süre bitince 1 adet yeniler; üst üste saatlerce yığmaz)",
     }, function()
         return XR.SelectedUseDice
     end, function(v)
