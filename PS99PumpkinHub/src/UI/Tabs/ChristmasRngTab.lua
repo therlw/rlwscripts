@@ -517,6 +517,20 @@ function ChristmasRngTab.Init(ctx)
         XR.SellPetsMode = v
     end)
 
+    UI.createBoundSlider(Tab, {
+        name = "Toplu Satış İçin Min. Pet",
+        flag = "XRMinSellBatch",
+        range = { 1, 150 },
+        increment = 1,
+        suffix = " pet",
+        value = tonumber(XR.MinSellPetBatch) or 25,
+        description = "Sürekli tüccara gidip gelmemek için kaç fazla pet birikince satış yapılacağını belirler (Bölge kapısı açılacaksa veya değerliyse hemen satar)",
+    }, function()
+        return tonumber(XR.MinSellPetBatch) or 25
+    end, function(v)
+        XR.MinSellPetBatch = math.max(1, math.floor(tonumber(v) or 25))
+    end)
+
     return ChristmasRngTab
 end
 

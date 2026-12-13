@@ -1726,8 +1726,46 @@ function ChristmasRngSystem.Init(ctx)
 
         local World = getWorldMod()
         local merchPos = World and World.MACHINE and getMachinePos(World.MACHINE.PetMerchant)
+        local range = math.max(8, Net.GetNumberFFlag("ChristmasRng_SellRange", 20) - 4)
+
+        local _, hrp = Utils.getCharacterParts()
+        local alreadyNearMerchant = (merchPos == nil)
+            or (Net.GetChristmasRngZone() == 1 and hrp and Utils.flatDist(hrp.Position, merchPos) <= range)
+
+        if not alreadyNearMerchant then
+            local userMinBatch = math.max(1, tonumber(States.ChristmasRng.MinSellPetBatch) or 25)
+            local requiredBatch = userMinBatch
+            if Move.GetMode and Move.GetMode() == "Legit Walk" then
+                requiredBatch = math.max(requiredBatch, 30)
+            end
+
+            -- Preserve active 2x/3x Weather uptime in unlocked Zones 2..5 before leaving for Hub Pet Merchant
+            local curZone = Net.GetChristmasRngZone()
+            if curZone >= 2 and M.Util_ChristmasRngPerks and M.Util_ChristmasRngPerks.Weather then
+                for _, perkName in ipairs(PERK_LIST) do
+                    local okW, wMult = pcall(M.Util_ChristmasRngPerks.Weather, LocalPlayer, perkName, curZone)
+                    if okW and type(wMult) == "number" and wMult > 1 then
+                        requiredBatch = math.max(requiredBatch, 50)
+                        break
+                    end
+                end
+            end
+
+            -- Smart exceptions so zero-to-max progression never waits on a batch:
+            local coinsNow = Net.GetChristmasRngCoins()
+            local _, nextZonePrice = getNextLockedZone()
+            local unlocksGate = nextZonePrice and coinsNow < nextZonePrice and (coinsNow + sellCoinEst) >= nextZonePrice
+            local TreeCmds = M.ChristmasRngTreeCmds
+            local inEarlyBootstrap = (not TreeCmds) or (not TreeCmds.IsUnlocked) or (not TreeCmds.IsUnlocked(5)) or (not TreeCmds.IsUnlocked(8))
+            local fastBootstrapReady = inEarlyBootstrap and sellTotalUnits >= math.min(requiredBatch, 6)
+            local highValueBatch = sellCoinEst >= math.max(1500, requiredBatch * 40)
+
+            if sellTotalUnits < requiredBatch and not unlocksGate and not fastBootstrapReady and not highValueBatch then
+                return false
+            end
+        end
+
         if merchPos then
-            local range = math.max(8, Net.GetNumberFFlag("ChristmasRng_SellRange", 20) - 4)
             if not moveToChristmasZone(1, merchPos, range, function() return not States.ChristmasRng.AutoSellPetsMerchant end) then
                 return false
             end

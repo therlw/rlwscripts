@@ -120,6 +120,7 @@ function Context.New(opts)
             AutoSellPetsMerchant = false,
             SellPetsMode = "Akıllı (En Güçlü 32 Pet + Nadir Koru)",
             ReserveBestPetUnits = 32,
+            MinSellPetBatch = 25,
         },
 
         Farm = {
