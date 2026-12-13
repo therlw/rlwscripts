@@ -1055,6 +1055,12 @@ function ChristmasRngSystem.Init(ctx)
             if not moveToChristmasZone(chestZone, standPos, math.max(4.5, reach - 3.0), abortFn) then
                 return false
             end
+            if M.BreakableFrontend and M.BreakableFrontend.Get then
+                local fresh = M.BreakableFrontend.Get(chestData.uid)
+                if fresh then
+                    chestData = fresh
+                end
+            end
         end
 
         -- Assign equipped pets onto chest safely via Breakables_JoinPetBulk (if not already targeting it)
@@ -1065,7 +1071,7 @@ function ChristmasRngSystem.Init(ctx)
             for _, pet in pairs(PlayerPet.GetByPlayer(LocalPlayer) or {}) do
                 pcall(function()
                     local curTarget = pet.GetTarget and pet:GetTarget()
-                    if curTarget ~= chestData.model then
+                    if (not chestData.model) or (curTarget ~= chestData.model) then
                         if pet.SetAnchored then pet:SetAnchored(false) end
                         if pet.SetTarget and chestData.model then pet:SetTarget(chestData.model) end
                         if pet.euid then
@@ -1113,7 +1119,7 @@ function ChristmasRngSystem.Init(ctx)
         if not ok or type(map) ~= "table" then return nil end
         local megaId = Types.MEGA_CHEST or "Mega Rng Chest"
         for _, brk in pairs(map) do
-            if type(brk) == "table" and brk.id == megaId and (tonumber(brk.health) or 1) > 0 and brk.model and brk.model.Parent then
+            if type(brk) == "table" and brk.id == megaId and (tonumber(brk.health) or 1) > 0 and (brk.position ~= nil or (brk.model and brk.model.Parent)) then
                 return brk
             end
         end
@@ -1130,9 +1136,13 @@ function ChristmasRngSystem.Init(ctx)
 
         local bestBrk, bestZone = nil, -1
         for _, brk in pairs(map) do
-            if type(brk) == "table" and Types.IsLuckChest(brk.id) and (tonumber(brk.health) or 1) > 0 and brk.model and brk.model.Parent then
+            if type(brk) == "table" and Types.IsLuckChest(brk.id) and (tonumber(brk.health) or 1) > 0 and (brk.position ~= nil or (brk.model and brk.model.Parent)) then
                 local ca = type(brk.clientAttributes) == "table" and brk.clientAttributes or {}
-                local z = tonumber(ca.ChristmasRngZone) or 2
+                local z = tonumber(ca.ChristmasRngZone)
+                if not z and brk.position and Net.Mod.Util_ChristmasRngZones and Net.Mod.Util_ChristmasRngZones.ZoneAt then
+                    z = Net.Mod.Util_ChristmasRngZones.ZoneAt(LocalPlayer, brk.position)
+                end
+                z = z or 2
                 if isZoneUnlocked(z) and z > bestZone then
                     bestZone = z
                     bestBrk = brk
